@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-06",
+  "device": "NVIDIA GeForce RTX 5070 Ti 16 GB",
+  "model": "LFM3-1.7B SFT Q4_K_M (1.02 GiB)",
+  "kinetic_version": "0.1.1",
+  "bench_cuda": {
+    "prefill_tokens_per_second": 27702.43,
+    "decode_tokens_per_second": 475.12,
+    "first_edit_tokens_per_second": 1565.32,
+    "edit_tokens_per_second": 3419.74,
+    "peak_rss_bytes": 1570365440
+  },
+  "bench_cpu_2_threads": {
+    "prefill_tokens_per_second": 166.33,
+    "decode_tokens_per_second": 25.15,
+    "peak_rss_bytes": 1389109248
+  },
+  "long_context_peak_gpu_mib": {
+    "baseline_idle": 1226,
+    "32768_f16": 3313,
+    "131072_f16": 4853,
+    "131072_q8_0": 4129,
+    "262144_f16": 5995,
+    "262144_q8_0": 5465
+  },
+  "note": "Peak totals include the idle desktop allocation. q8_0 K/V saved 0.72 GiB at 131K and 0.53 GiB at 256K in these samples."
+}

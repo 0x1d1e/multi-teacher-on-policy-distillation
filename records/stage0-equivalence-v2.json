@@ -1,0 +1,40 @@
+{
+  "diagnostic": "pmopd-equivalence-v2",
+  "date": "2026-12-06",
+  "plan_sha256": "8edf50c95057499be4de74daca8c2422d898efe1f2f0b388eddc4e1f5a28b567",
+  "generation": {
+    "max_new_tokens": 4,
+    "temperature": 0.0,
+    "grammar": "A/B label grammar",
+    "thinking": false,
+    "prompt_leak_fixed": true
+  },
+  "arms": {
+    "base": {
+      "both_orders_correct": 0,
+      "triples": 48,
+      "order_accuracy": 0.5,
+      "invalid_labels": 0
+    },
+    "combined": {
+      "both_orders_correct": 0,
+      "triples": 48,
+      "order_accuracy": 0.5,
+      "invalid_labels": 0
+    },
+    "mopd": {
+      "both_orders_correct": 0,
+      "triples": 48,
+      "order_accuracy": 0.5,
+      "invalid_labels": 0
+    },
+    "sft": {
+      "both_orders_correct": 0,
+      "triples": 48,
+      "order_accuracy": 0.5,
+      "invalid_labels": 0
+    }
+  },
+  "observation": "Every arm emitted A for all 96 prompts. Labels are 100% parseable, but the all-A policy makes order accuracy 0.5 and both-orders accuracy 0. Base and SFT are indistinguishable; the diagnostic is valid but uninformative.",
+  "next": "Reason-then-label elicitation or easier frontier data before drawing semantic conclusions."
+}
