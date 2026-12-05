@@ -245,9 +245,17 @@ class GGUFBackend:
             }))
             prefix_ids = total_prompt_ids[len(prompt_ids):]
             if not prefix_ids or total_prompt_ids[:len(prompt_ids)] != prompt_ids:
-                raise ValueError("code_prefix must append tokens without changing the original prompt token IDs")
+                # The tokenizer can merge the fence's first newline into the assistant prompt.
+                prefix_ids = _token_ids(self._generation_request(address, "/tokenize", deadline, {
+                    "content": prefix, "add_special": False, "parse_special": tokenize_options["parse_special"],
+                }))
+                total_prompt_ids = prompt_ids + prefix_ids
+            if not prefix_ids:
+                raise ValueError("code_prefix must tokenize to at least one token")
             if len(prefix_ids) >= max_new_tokens:
                 raise ValueError(f"max_new_tokens must exceed the {len(prefix_ids)} code_prefix tokens")
+            if len(prompt_ids) + max_new_tokens > self._ctx_size:
+                raise ValueError("prompt and max_new_tokens exceed the context size")
             decoded = self._generation_request(address, "/detokenize", deadline, {"tokens": prefix_ids})
             if decoded.get("content") != prefix:
                 raise ValueError("code_prefix token IDs do not decode to the exact Python fence")

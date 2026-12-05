@@ -208,6 +208,30 @@ class GGUFBackendTest(unittest.TestCase):
         self.assertEqual(generation.text, "")
         self.assertEqual(generation.token_ids, [91, 83, 4, 999])
 
+    def test_code_prefix_tokenizes_separately_when_the_assistant_newlines_merge(self):
+        backend = self.backend("normal", code_prefix=True)
+        backend._address = (1, "fake request")
+        prefix = "\n```python\n"
+        responses = [
+            {"prompt": "rendered <think></think>\n\n"},
+            {"tokens": [100, 200]}, {"tokens": [100, 999, 300]}, {"tokens": [301, 400]},
+            {"content": prefix},
+            {"content": "pass\n```", "tokens": [1, 2], "tokens_predicted": 2, "tokens_evaluated": 4},
+        ]
+        with patch("mopd.gguf._request", side_effect=responses) as request:
+            generation = self.generate(backend)
+        _, original, combined, separate, decoded, completion = (call.args for call in request.call_args_list)
+        self.assertEqual(original[3], {"content": "rendered \n\n", "add_special": True, "parse_special": True})
+        self.assertEqual(combined[3], {**original[3], "content": original[3]["content"] + prefix})
+        self.assertEqual(separate[1], "/tokenize")
+        self.assertEqual(separate[3], {"content": prefix, "add_special": False, "parse_special": True})
+        self.assertEqual(decoded[3], {"tokens": [301, 400]})
+        self.assertEqual(completion[3]["prompt"], [100, 200, 301, 400])
+        self.assertEqual(completion[3]["n_predict"], 2)
+        self.assertEqual(generation.prompt_ids, [100, 200])
+        self.assertEqual(generation.token_ids, [301, 400, 1, 2])
+        self.assertEqual(generation.text, prefix + "pass\n```")
+
     def test_code_prefix_rejects_unverifiable_boundaries_and_too_short_budgets(self):
         backend = self.backend("normal", code_prefix=True)
         backend._address = (1, "fake request")
@@ -216,8 +240,8 @@ class GGUFBackendTest(unittest.TestCase):
         combined = {"tokens": [100, 200, 300, 400]}
         cases = (
             (4, [{"prompt": "rendered <think>\n"}], "outside thinking"),
-            (4, [template, prompt, {"tokens": [100, 999, 300]}], "original prompt token IDs"),
-            (4, [template, prompt, prompt], "original prompt token IDs"),
+            (4, [template, prompt, prompt, {"tokens": []}], "at least one token"),
+            (4, [template, prompt, prompt, {"tokens": [5]}, {"content": "```python\n"}], "exact Python fence"),
             (2, [template, prompt, combined], "max_new_tokens must exceed the 2 code_prefix tokens"),
             (4, [template, prompt, combined, {"content": "```python\n"}], "exact Python fence"),
         )
@@ -228,6 +252,18 @@ class GGUFBackendTest(unittest.TestCase):
                                      temperature=0.0, seed=0)
                 self.assertEqual(request.call_count, len(responses))
                 self.assertNotIn("/completion", [call.args[1] for call in request.call_args_list])
+
+    def test_code_prefix_checks_context_with_the_original_prompt_and_full_completion_budget(self):
+        backend = self.backend("normal", code_prefix=True, ctx_size=5)
+        backend._address = (1, "fake request")
+        responses = [
+            {"prompt": "rendered <think></think>\n\n"}, {"tokens": [100, 200]},
+            {"tokens": [100, 999]}, {"tokens": [301, 400]},
+        ]
+        with (patch("mopd.gguf._request", side_effect=responses) as request,
+              self.assertRaisesRegex(ValueError, "context size")):
+            self.generate(backend)
+        self.assertEqual(request.call_count, len(responses))
 
     def test_code_prefix_checks_server_counts_against_the_reduced_budget_and_full_prompt(self):
         backend = self.backend("normal", code_prefix=True)

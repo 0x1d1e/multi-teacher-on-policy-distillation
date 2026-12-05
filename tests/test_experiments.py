@@ -43,6 +43,59 @@ def _task(monkeypatch):
     return task
 
 
+@pytest.mark.parametrize("catalog", [None, "v1", "v2"])
+def test_references_cli_loads_catalog_and_preserves_implicit_manifest(tmp_path, monkeypatch, catalog):
+    task = _task(monkeypatch)
+    load = Mock(wraps=data.load_split)
+    monkeypatch.setattr(data, "load_split", load)
+    replay = Mock(return_value=agent.Episode(task.id, 0, submitted=True, public_passed=True))
+    monkeypatch.setattr(data, "materialize_reference", replay)
+    run = tmp_path / "references"
+    args = ["references", "--run-dir", str(run), "--split", "train", "--limit", "1", "--domain", "coding",
+            "--seed", "4", "--max-tokens", "16", "--max-turns", "4", "--max-seconds", "1"]
+    if catalog is not None:
+        args.extend(["--catalog", catalog])
+    assert experiments.main(args) == 0
+    load.assert_called_once_with("train", seed=4, limit=1, domain="coding", catalog=catalog or "v1")
+    manifest = experiments._read_json(run / "manifest.json")
+    assert ("catalog" in manifest["arguments"]) is (catalog is not None)
+    assert manifest["arguments"].get("catalog") == catalog
+    assert manifest["task_ids"] == [task.id]
+    replay.assert_called_once()
+
+
+def test_report_pairs_archived_v1_with_explicit_v1_only(tmp_path):
+    runs = []
+    for name, catalog in (("archived", {}), ("explicit", {"catalog": "v1"}), ("frontier", {"catalog": "v2"})):
+        run = tmp_path / name
+        run.mkdir()
+        runs.append(run)
+        experiments._write_json(run / "manifest.json", {
+            "status": "complete", "stage": "baseline", "summary": {}, "source_sha256": {"data.py": "data-pin"},
+            "arguments": {"split": "train", "seed": 3, "max_tokens": 16, "max_turns": 4,
+                          "max_seconds": 1, "temperature": 0, **catalog},
+        })
+        experiments._write_json(run / "results.jsonl", {"policy": "pass@1", "task_id": "same", "private_passed": True})
+    paired, = experiments._report(runs)["paired_selected_private_pass_deltas"]
+    assert paired["baseline"] == f"{runs[0]}:pass@1" and paired["comparison"] == f"{runs[1]}:pass@1"
+    assert paired["delta"] == 0
+
+
+def test_v2_onpolicy_cli_rejects_v1_only_platonic_cache(tmp_path, monkeypatch, capsys):
+    run = tmp_path / "onpolicy"
+    load = Mock()
+    monkeypatch.setattr(data, "load_split", load)
+    args = _args("onpolicy-distill", run, tmp_path / "adapter") + [
+        "--catalog", "v2", "--teacher", "coding=unused", "--kl", "reverse",
+        "--platonic-cache", "unused", "--platonic-cache-sha256", "1" * 64,
+    ]
+    with pytest.raises(SystemExit) as stopped:
+        experiments.main(args)
+    assert stopped.value.code == 1
+    assert "--platonic-cache requires the v1 fixture catalog" in capsys.readouterr().err
+    load.assert_not_called()
+
+
 def _step(ids, *, action=None, observation=""):
     return agent.Step(MESSAGES, "raw action text", ids, [3], action, observation)
 
@@ -352,6 +405,8 @@ def test_same_token_cli_routes_from_tool_observations(
     tmp_path, monkeypatch, stage, policy, tool, observation, debugging, selected, reason,
 ):
     task = _task(monkeypatch)
+    load = Mock(wraps=data.load_split)
+    monkeypatch.setattr(data, "load_split", load)
     adapter = tmp_path / "start"
     coding = tmp_path / "coding"
     debug = tmp_path / "debugging"
@@ -381,7 +436,8 @@ def test_same_token_cli_routes_from_tool_observations(
     if stage == "offline-distill":
         rollout = tmp_path / "rollout"
         rollout.mkdir()
-        source_args = {"split": "train", "policy": "pass@1", "enable_thinking": False, "quantization": "4bit"}
+        source_args = {"split": "train", "catalog": "v2", "policy": "pass@1", "enable_thinking": False,
+                       "quantization": "4bit"}
         experiments._write_json(rollout / "manifest.json", {
             "schema_version": experiments.SCHEMA_VERSION, "status": "complete", "stage": "evaluate",
             "arguments": source_args, "model": {"id": MODEL, "revision": REVISION}, "task_ids": [task.id],
@@ -392,6 +448,7 @@ def test_same_token_cli_routes_from_tool_observations(
                                                             "episode": dataclasses.asdict(episode)}) + "\n")
         args.extend(["--trajectories", str(rollout)])
     else:
+        args.extend(["--catalog", "v2"])
         monkeypatch.setattr(agent, "run_episode", lambda *args, **kwargs: episode)
         monkeypatch.setattr(data, "grade_public", lambda *args, **kwargs: public_passed)
 
@@ -403,8 +460,11 @@ def test_same_token_cli_routes_from_tool_observations(
     monkeypatch.setattr(training, "ActionTrainer", Mock(return_value=trainer))
     assert experiments.main(args) == 0
     if stage == "onpolicy-distill":
+        load.assert_called_once_with("train", seed=3, limit=1, domain=None, catalog="v2")
         candidate, = experiments._read_rows(run / "candidates.jsonl")
         assert candidate["public_passed"] is public_passed
+    else:
+        load.assert_not_called()
     update, = experiments._read_rows(run / "updates.jsonl")
     assert (update["teacher_routing"], update["teacher_reason"]) == (policy, reason)
     if policy == "prefix-feedback":
