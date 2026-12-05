@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -17,7 +18,7 @@ from textwrap import dedent
 
 REPO = Path(__file__).resolve().parents[1]
 RUNS = REPO / "runs"
-OUTPUT = RUNS / "pmopd-equivalence-v2"
+OUTPUT = RUNS / "pmopd-equivalence-v3"
 LOCK = REPO / "scripts/pmopd-pilot.bash"
 SERVER = RUNS / "llama/build/bin/llama-server"
 SERVER_SHA = "8a9068efa04c6ecb7d4247adcc5d0b92164b1a2f23f693a710948a17bbcddf41"
@@ -38,10 +39,13 @@ PAIRS = (("combined", "mopd"), ("combined", "sft"), ("combined", "base"),
 ORDERS = ("equivalent_first", "equivalent_second")
 # Admit exactly one A or B label with arbitrary surrounding whitespace.
 LABEL_GRAMMAR = dedent(r"""
-    root ::= ws [AB] ws
+    root ::= [AB] ws
     ws ::= [ \t\n\r]*
 """).strip()
-GENERATION = {"max_new_tokens": 4, "temperature": 0.0, "seed": 37, "grammar": LABEL_GRAMMAR}
+ANALYSIS_GENERATION = {"max_new_tokens": 384, "temperature": 0.0, "seed": 37}
+LABEL_GENERATION = {"max_new_tokens": 4, "temperature": 0.0, "seed": 38, "grammar": LABEL_GRAMMAR}
+# A trailing line that only restates the final A/B label.
+FINAL_LABEL_LINE = re.compile(r"^(?:answer\s*[:=]\s*)?[ab]\s*\.?\s*$", re.IGNORECASE)
 BACKEND = {"ctx_size": 8192, "threads": 12, "gpu_layers": "auto", "enable_thinking": False,
            "code_prefix": False, "request_timeout": 45, "startup_timeout": 300}
 CUDA_LIB = Path("/usr/local/cuda-12.9/targets/x86_64-linux/lib")
@@ -254,7 +258,8 @@ def corpus():
                 prompt_id = f"{case_id}-{order}"
                 question = (
                     "Which option returns the same value as the original for every input in the stated domain?\n"
-                    "Each function is called independently on fresh inputs. Reply with exactly A or B.\n\n"
+                    "Each function is called independently on fresh inputs. "
+                    "Analyze both options concisely, in at most 150 words. Do not state the final label yet.\n\n"
                     f"Domain: {domain}\n\nOriginal:\n```python\n{original}\n```\n\n"
                     f"Option A:\n```python\n{a}\n```\n\nOption B:\n```python\n{b}\n```"
                 )
@@ -347,6 +352,14 @@ def label(text):
     return stripped if stripped in ("A", "B") else None
 
 
+def strip_final_label(text):
+    """Remove one trailing final-label line while preserving the earlier analysis."""
+    lines = text.rstrip().splitlines()
+    if lines and FINAL_LABEL_LINE.match(lines[-1].strip()):
+        lines.pop()
+    return "\n".join(lines).rstrip()
+
+
 def score(plan, responses):
     cases, prompts, answers = (plan[key] for key in ("cases", "prompts", "answers"))
     families = tuple(dict.fromkeys(case["family"] for case in cases.values()))
@@ -411,11 +424,14 @@ def preflight():
     server, models = assets()
     protocol = {"version": 1, "scope": "original finite-domain secondary reasoning diagnostic",
                 "arm_order": list(ARMS), "option_orders": list(ORDERS), "cpu_ids": sorted(os.sched_getaffinity(0))[:12],
-                "chat": "embedded GGUF template with one user message", "backend_options": BACKEND,
-                "environment": ENV, "generation": GENERATION, "llama_server": server, "models": models,
+                "chat": "embedded GGUF template; one user turn for analysis, then the assistant analysis and a user label request",
+                "backend_options": BACKEND,
+                "environment": ENV, "generation": {"analysis": ANALYSIS_GENERATION, "label": LABEL_GENERATION},
+                "llama_server": server, "models": models,
                 "backend_sha256": checked_hash(REPO / "mopd/gguf.py"), "driver_sha256": checked_hash(Path(__file__)),
                 "python": sys.version.split()[0], "primary": "correct in both option orders per triple",
-                "label_policy": "grammar-constrained single uppercase A or B, parsed exactly after stripping whitespace",
+                "label_policy": "analysis-then-label: a free-form analysis of both options, then a grammar-constrained "
+                                "single uppercase A or B parsed exactly after stripping whitespace",
                 "invalid_policy": "invalid labels are incorrect and counted separately",
                 "error_policy": "incomplete requests abort and are retried on resume",
                 "paired_analysis": "descriptive gains, losses, ties and strict accuracy deltas overall and by family"}
@@ -452,12 +468,15 @@ def token_ids(values):
 
 
 def evidence_text(record, binding, path):
-    response = record["response"]
-    require(record["identity"] == binding and isinstance(response, str)
-            and token_ids(record["completion_ids"]) and len(record["completion_ids"]) <= GENERATION["max_new_tokens"]
-            and token_ids(record["prompt_ids"]) and bool(record["prompt_ids"]),
-            f"{path}: evidence differs from the frozen prompt, arm, or token protocol")
-    return response
+    require(record.get("identity") == binding, f"{path}: evidence differs from the frozen prompt or arm")
+    for name, generation in (("analysis", ANALYSIS_GENERATION), ("label", LABEL_GENERATION)):
+        subrecord = record.get(name)
+        require(isinstance(subrecord, dict) and isinstance(subrecord.get("response"), str)
+                and token_ids(subrecord.get("prompt_ids")) and bool(subrecord["prompt_ids"])
+                and token_ids(subrecord.get("completion_ids"))
+                and len(subrecord["completion_ids"]) <= generation["max_new_tokens"],
+                f"{path}: {name} evidence differs from the frozen prompt, arm, or token protocol")
+    return record["label"]["response"]
 
 
 def evaluate(plan, backend_type):
@@ -502,9 +521,17 @@ def evaluate(plan, backend_type):
         with backend_type(protocol["llama_server"]["path"], protocol["models"][arm]["path"],
                           **protocol["backend_options"]) as backend:
             for prompt, path, binding in pending[arm]:
-                generation = backend.generate(prompt["messages"], **protocol["generation"])
-                record = {"identity": binding, "response": generation.text,
-                          "prompt_ids": generation.prompt_ids, "completion_ids": generation.token_ids}
+                analysis = backend.generate(prompt["messages"], **ANALYSIS_GENERATION)
+                label_messages = prompt["messages"] + [
+                    {"role": "assistant", "content": strip_final_label(analysis.text)},
+                    {"role": "user", "content": "Final step: reply with exactly A or B."},
+                ]
+                choice = backend.generate(label_messages, **LABEL_GENERATION)
+                record = {"identity": binding,
+                          "analysis": {"response": analysis.text, "prompt_ids": analysis.prompt_ids,
+                                       "completion_ids": analysis.token_ids},
+                          "label": {"response": choice.text, "prompt_ids": choice.prompt_ids,
+                                    "completion_ids": choice.token_ids}}
                 responses[arm][prompt["id"]] = evidence_text(record, binding, path)
                 publish(path, record)
     publish(report_path, {"plan_sha256": plan_sha, **score(plan, responses)})

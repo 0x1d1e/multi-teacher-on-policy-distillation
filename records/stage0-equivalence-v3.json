@@ -1,0 +1,74 @@
+{
+  "diagnostic": "pmopd-equivalence-v3",
+  "date": "2026-12-06",
+  "plan_sha256": "8f72b4136dbe06a2ae1472b24bfee6af8d36f8ecd0a8aa075f1d0352e12eb7e4",
+  "protocol": "two-phase: free-form analysis capped at 384 tokens, then GBNF-constrained A/B label",
+  "arms": {
+    "base": {
+      "both_orders_correct": 0,
+      "triples": 48,
+      "order_accuracy": 0.5,
+      "invalid_labels": 0
+    },
+    "combined": {
+      "both_orders_correct": 1,
+      "triples": 48,
+      "order_accuracy": 0.5104166666666666,
+      "invalid_labels": 0
+    },
+    "mopd": {
+      "both_orders_correct": 0,
+      "triples": 48,
+      "order_accuracy": 0.5,
+      "invalid_labels": 0
+    },
+    "sft": {
+      "both_orders_correct": 0,
+      "triples": 48,
+      "order_accuracy": 0.5,
+      "invalid_labels": 0
+    }
+  },
+  "paired_strict": {
+    "combined_minus_base": {
+      "both_orders_accuracy_delta": 0.020833333333333332,
+      "gains": 1,
+      "losses": 0,
+      "ties": 47
+    },
+    "combined_minus_mopd": {
+      "both_orders_accuracy_delta": 0.020833333333333332,
+      "gains": 1,
+      "losses": 0,
+      "ties": 47
+    },
+    "combined_minus_sft": {
+      "both_orders_accuracy_delta": 0.020833333333333332,
+      "gains": 1,
+      "losses": 0,
+      "ties": 47
+    },
+    "mopd_minus_base": {
+      "both_orders_accuracy_delta": 0.0,
+      "gains": 0,
+      "losses": 0,
+      "ties": 48
+    },
+    "mopd_minus_sft": {
+      "both_orders_accuracy_delta": 0.0,
+      "gains": 0,
+      "losses": 0,
+      "ties": 48
+    },
+    "sft_minus_base": {
+      "both_orders_accuracy_delta": 0.0,
+      "gains": 0,
+      "losses": 0,
+      "ties": 48
+    }
+  },
+  "analysis_truncation": "all 384 analyses hit the 384-token cap in every arm",
+  "observation": "Labels are 100% parseable after requiring A or B as the first grammar token. Accuracy stays at chance (0.50-0.51); base, SFT, MOPD, and combined are statistically indistinguishable at this sample size. The 1.7B models do not reach a conclusion inside the analysis budget on this diagnostic.",
+  "conclusion": "Stage 0 acceptance for valid labels is met. This diagnostic is not informative for arm comparison and should not gate data or training decisions.",
+  "next": "Move to Stage 1: replace the saturated task set with 200-500 executable tasks at the student-learnability frontier."
+}
