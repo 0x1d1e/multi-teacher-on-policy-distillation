@@ -24,6 +24,7 @@ from threading import Lock, Timer
 from time import monotonic, sleep
 
 from .agent import Generation
+from .native_tools import strip_empty_thinking
 
 _HOST = "127.0.0.1"
 _LISTENING = re.compile(rb"listening on http://127\.0\.0\.1:([0-9]{1,5})\r?\n")
@@ -181,10 +182,12 @@ class GGUFBackend:
         max_new_tokens: int,
         temperature: float,
         seed: int,
+        grammar: str | None = None,
     ) -> Generation:
         """Render the embedded template and return normalized text and GGUF IDs."""
         return self.generate_until(
             messages, max_new_tokens=max_new_tokens, temperature=temperature, seed=seed, deadline=None,
+            grammar=grammar,
         )
 
     def generate_until(
@@ -195,6 +198,7 @@ class GGUFBackend:
         temperature: float,
         seed: int,
         deadline: float | None = None,
+        grammar: str | None = None,
     ) -> Generation:
         """Generate within the request timeout and optional monotonic deadline."""
         address = self._address
@@ -206,6 +210,8 @@ class GGUFBackend:
             raise ValueError("temperature must be finite and nonnegative")
         if type(seed) is not int:
             raise ValueError("seed must be an integer")
+        if grammar is not None and (type(grammar) is not str or not grammar):
+            raise ValueError("grammar must be a nonempty string")
 
         if deadline is not None and not math.isfinite(deadline):
             raise ValueError("deadline must be finite")
@@ -218,6 +224,7 @@ class GGUFBackend:
         }).get("prompt")
         if not isinstance(template, str) or not template:
             raise RuntimeError("llama-server returned an empty or invalid chat prompt")
+        template = strip_empty_thinking(template, enable_thinking=self.enable_thinking)
         prefix = _PYTHON_CODE_PREFIX if self._code_prefix else ""
         if prefix and template.rstrip().endswith("<think>"):
             raise ValueError("code_prefix requires a rendered assistant prompt outside thinking")
@@ -262,6 +269,8 @@ class GGUFBackend:
         }
         if self.enable_thinking:
             payload["preserved_tokens"] = [_END_THINKING]
+        if grammar is not None:
+            payload["grammar"] = grammar
         result = self._generation_request(address, "/completion", deadline, payload)
         token_ids = _token_ids(result)
         predicted = result.get("tokens_predicted")

@@ -296,7 +296,8 @@ def test_gguf_code_prefix_cli_accounts_for_the_fence_and_exports_code(tmp_path, 
             return self
 
     monkeypatch.setattr(gguf, "GGUFBackend", FixtureBackend)
-    template = "<|im_start|>assistant\n<think></think>"
+    rendered = "<|im_start|>assistant\n"
+    template = rendered + "<think" + "ing>" + "</think" + ">"
     prefix = "\n```python\n"
     prompt_ids, prefix_ids = [101, 102, 103], [201, 202, 203, 204]
     solution = "def answer():\n    return 7"
@@ -323,9 +324,9 @@ def test_gguf_code_prefix_cli_accounts_for_the_fence_and_exports_code(tmp_path, 
                 }
                 return {"prompt": template}
             if path == "/tokenize":
-                content = template if requests.count("/tokenize") == 1 else template + prefix
+                content = rendered if requests.count("/tokenize") == 1 else rendered + prefix
                 assert body == {"content": content, "add_special": True, "parse_special": True}
-                return {"tokens": prompt_ids if content == template else total_prompt_ids}
+                return {"tokens": prompt_ids if content == rendered else total_prompt_ids}
             if path == "/detokenize":
                 assert body == {"tokens": forced_ids}
                 return {"content": prefix}

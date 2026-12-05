@@ -1,8 +1,20 @@
 import unittest
 from unittest.mock import Mock
 
-from mopd.agent import MAX_COMMAND_CHARS, MAX_RESPONSE_CHARS, _SCHEMAS, Task, render_prompt
-from mopd.native_tools import NATIVE_SYSTEM_PROMPT, native_prompt_ids, native_tool_definitions, parse_native_action
+from mopd.agent import (
+    _SCHEMAS,
+    MAX_COMMAND_CHARS,
+    MAX_RESPONSE_CHARS,
+    Task,
+    render_prompt,
+)
+from mopd.native_tools import (
+    NATIVE_SYSTEM_PROMPT,
+    native_prompt_ids,
+    native_tool_definitions,
+    parse_native_action,
+    strip_empty_thinking,
+)
 
 
 def call(name, *parameters):
@@ -109,3 +121,19 @@ class NativeToolsTests(unittest.TestCase):
         )
         tokenizer.encode.assert_called_once_with("rendered prompt", add_special_tokens=False)
         self.assertEqual(messages, original_messages)
+
+        tokenizer.reset_mock()
+        tokenizer.apply_chat_template.return_value = "rendered " + "<thinking>" + "</thinking>"
+        self.assertEqual(native_prompt_ids(tokenizer, messages, enable_thinking=False), [101, 102])
+        self.assertEqual(tokenizer.apply_chat_template.call_args.kwargs,
+                         {"tools": native_tool_definitions(), "tokenize": False,
+                          "add_generation_prompt": True, "enable_thinking": False})
+        tokenizer.encode.assert_called_once_with("rendered ", add_special_tokens=False)
+
+    def test_empty_thinking_block_is_stripped_only_when_disabled(self):
+        block = "<thinking>" + "</thinking>"
+        self.assertEqual(strip_empty_thinking("prompt " + block, enable_thinking=False), "prompt ")
+        self.assertEqual(strip_empty_thinking("prompt " + block + "\n", enable_thinking=False), "prompt \n")
+        self.assertEqual(strip_empty_thinking("prompt " + block, enable_thinking=True), "prompt " + block)
+        self.assertEqual(strip_empty_thinking("prompt " + block + "partial", enable_thinking=False),
+                         "prompt " + block + "partial")

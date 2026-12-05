@@ -70,12 +70,17 @@ _MOCK_SERVER = dedent(r'''
                 assert data["chat_template_kwargs"] == {"enable_thinking": thinking}
                 self.respond({"prompt": template})
             elif self.path == "/tokenize":
-                assert data == {"content": template, "add_special": True, "parse_special": True}
+                rendered = template if thinking else "rendered "
+                assert data == {"content": rendered, "add_special": True, "parse_special": True}
                 self.respond({"tokens": [100, 200, 300]})
             else:
                 assert self.path == "/completion"
                 assert data["prompt"] == [100, 200, 300]
                 assert data["stream"] is False and data["return_tokens"] is True
+                if mode == "grammar":
+                    assert data["grammar"] == "root ::= [AB]"
+                else:
+                    assert "grammar" not in data
                 if mode == "slow":
                     self.send_response(200)
                     self.send_header("Content-Length", "100")
@@ -131,10 +136,10 @@ class GGUFBackendTest(unittest.TestCase):
         self.blob.write_text(mode)
         return GGUFBackend(self.server, self.model, **kwargs)
 
-    def generate(self, backend, *, temperature=0.0, seed=0):
+    def generate(self, backend, *, temperature=0.0, seed=0, grammar=None):
         return backend.generate(
             [{"role": "user", "content": "Submit."}], max_new_tokens=4,
-            temperature=temperature, seed=seed,
+            temperature=temperature, seed=seed, grammar=grammar,
         )
 
     def test_template_and_raw_sample_ids_from_owned_process(self):
@@ -152,6 +157,19 @@ class GGUFBackendTest(unittest.TestCase):
         self.assertIsNotNone(process.poll())
         with self.assertRaisesRegex(RuntimeError, "context manager"):
             self.generate(backend)
+
+    def test_empty_thinking_block_is_stripped_only_when_disabled(self):
+        with self.backend("normal") as backend:
+            self.assertEqual(self.generate(backend).prompt_ids, [100, 200, 300])
+        with self.backend("thinking", enable_thinking=True, gpu_layers=40, cpu_moe_layers=30) as backend:
+            self.assertEqual(self.generate(backend, temperature=0.4, seed=7).prompt_ids, [100, 200, 300])
+
+    def test_grammar_is_forwarded_and_validated(self):
+        with self.backend("grammar") as backend:
+            self.assertEqual(self.generate(backend, grammar="root ::= [AB]").text, '{"action":"submit"}')
+            for grammar in ("", 1):
+                with self.subTest(grammar=grammar), self.assertRaisesRegex(ValueError, "grammar must be a nonempty string"):
+                    self.generate(backend, grammar=grammar)
 
     def test_harness_accepts_normalized_action_text(self):
         with self.backend("normal") as backend, patch("mopd.agent.Sandbox") as sandbox:

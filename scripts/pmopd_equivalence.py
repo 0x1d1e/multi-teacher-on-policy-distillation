@@ -17,10 +17,12 @@ from textwrap import dedent
 
 REPO = Path(__file__).resolve().parents[1]
 RUNS = REPO / "runs"
-OUTPUT = RUNS / "pmopd-equivalence-v1"
+OUTPUT = RUNS / "pmopd-equivalence-v2"
 LOCK = REPO / "scripts/pmopd-pilot.bash"
 SERVER = RUNS / "llama/build/bin/llama-server"
 SERVER_SHA = "8a9068efa04c6ecb7d4247adcc5d0b92164b1a2f23f693a710948a17bbcddf41"
+BASE_SHA = "250822691ff2d8949296d0bddb1ac12e04d4b3a38e1d7aca9e91c77f5653a721"
+BASE_RUN_SHA = "5bd4cfcfaf7d413735aa1964c7d18f2cb4dba77b85cf974351c2cc16f4e86b34"
 SFT_SHA = "519595ec6d32442acd68ff1619a4c893235b904dec16bf1582b6c78b65745291"
 SFT_RUN_SHA = "62f26442da4cef0e6813aed0d37ac6b3fc787114cf24af1beab092fa334b2984"
 # Arm, public conversion manifest SHA-256, and archived training manifest SHA-256.
@@ -30,9 +32,16 @@ PUBLIC = (
     ("combined", "658e4bac8c9854c3d887896e2092000a4191fa518fa4c13182521907805da176",
      "c009e1ad77405e2fc9b3ad71b606f7c48289b82a9229d830b2a720513dfffd5b"),
 )
-ARMS = ("sft", "mopd", "combined")
+ARMS = ("base", "sft", "mopd", "combined")
+PAIRS = (("combined", "mopd"), ("combined", "sft"), ("combined", "base"),
+         ("mopd", "sft"), ("mopd", "base"), ("sft", "base"))
 ORDERS = ("equivalent_first", "equivalent_second")
-GENERATION = {"max_new_tokens": 32, "temperature": 0.0, "seed": 37}
+# Admit exactly one A or B label with arbitrary surrounding whitespace.
+LABEL_GRAMMAR = dedent(r"""
+    root ::= ws [AB] ws
+    ws ::= [ \t\n\r]*
+""").strip()
+GENERATION = {"max_new_tokens": 4, "temperature": 0.0, "seed": 37, "grammar": LABEL_GRAMMAR}
 BACKEND = {"ctx_size": 8192, "threads": 12, "gpu_layers": "auto", "enable_thinking": False,
            "code_prefix": False, "request_timeout": 45, "startup_timeout": 300}
 CUDA_LIB = Path("/usr/local/cuda-12.9/targets/x86_64-linux/lib")
@@ -299,13 +308,23 @@ def assets():
     for name, path in cuda_libraries.items():
         require(resolved.get(name) == path, f"expected ldd to resolve {name} to {path}, got {resolved.get(name)}")
     server["cuda_libraries"] = cuda_libraries
+    base_model = RUNS / "gguf-pilot/lfm3-base-q8.gguf"
+    base_run = RUNS / "benchmarks/humaneval-plus-lfm3-base-gguf-v1/run.json"
+    base_options = pinned_json(base_run, BASE_RUN_SHA)["model"]["backend_options"]
+    require(base_options["gguf_sha256"] == {base_model.name: BASE_SHA}
+            and base_options["server_sha256"] == SERVER_SHA
+            and base_options["model_path"] == str(base_model)
+            and base_options["server_path"] == str(SERVER),
+            "base archive disagrees with the pinned model or server")
+    models = {"base": {"path": str(base_model), "sha256": checked_hash(base_model, BASE_SHA),
+                       "run_path": str(base_run), "run_sha256": BASE_RUN_SHA}}
     sft_model = RUNS / "gguf-pilot/lfm3-sft-q8.gguf"
     sft_run = RUNS / "benchmarks/humaneval-plus-lfm3-sft-gguf-v1/run.json"
     options = pinned_json(sft_run, SFT_RUN_SHA)["model"]["backend_options"]
     require(options["gguf_sha256"] == {sft_model.name: SFT_SHA} and options["server_sha256"] == SERVER_SHA,
             "SFT archive disagrees with the pinned model or server")
-    models = {"sft": {"path": str(sft_model), "sha256": checked_hash(sft_model, SFT_SHA),
-                      "run_path": str(sft_run), "run_sha256": SFT_RUN_SHA}}
+    models["sft"] = {"path": str(sft_model), "sha256": checked_hash(sft_model, SFT_SHA),
+                     "run_path": str(sft_run), "run_sha256": SFT_RUN_SHA}
     for arm, conversion_sha, training_sha in PUBLIC:
         training_root = RUNS / f"pmopd-v1/{arm}-s37"
         model = training_root.with_name(f"public-{training_root.name}") / "lfm3-onpolicy-q8.gguf"
@@ -319,7 +338,7 @@ def assets():
         models[arm] = {"path": str(model), "sha256": checked_hash(model, gguf["sha256"]),
                        "conversion_path": str(conversion_path), "conversion_sha256": conversion_sha,
                        "training_manifest_sha256": training_sha}
-    require(len({model["sha256"] for model in models.values()}) == len(ARMS), "expected three distinct model files")
+    require(len({model["sha256"] for model in models.values()}) == len(ARMS), "expected four distinct model files")
     return server, models
 
 
@@ -354,7 +373,7 @@ def score(plan, responses):
                                    "order_accuracy": sum(order["correct"] for order in orders.values()) / (2 * count),
                                    "invalid_labels": invalid, "orders": orders}
     paired = {}
-    for left, right in (("combined", "mopd"), ("combined", "sft"), ("mopd", "sft")):
+    for left, right in PAIRS:
         contrast = {}
         for group, members in groups.items():
             deltas = [strict[left][case] - strict[right][case] for case in members]
@@ -371,15 +390,16 @@ def check_scoring(plan):
     require(all(label(text) == expected for text, expected in valid.items()), "strict label parsing failed")
     answers = plan["answers"]
     simulated = {
+        "base": {key: "A" for key in answers},
         "sft": {key: "A" for key in answers},
         "mopd": {key: "A" if answer == "A" else "B." for key, answer in answers.items()},
         "combined": {key: f" {answer}\n" for key, answer in answers.items()},
     }
     report = score(plan, simulated)
     arms = report["arms"]
-    require([arms[arm]["all"]["both_orders_correct"] for arm in ARMS] == [0, 0, 48]
-            and [arms[arm]["all"]["order_accuracy"] for arm in ARMS] == [.5, .5, 1.0]
-            and [arms[arm]["all"]["invalid_labels"] for arm in ARMS] == [0, 48, 0]
+    require([arms[arm]["all"]["both_orders_correct"] for arm in ARMS] == [0, 0, 0, 48]
+            and [arms[arm]["all"]["order_accuracy"] for arm in ARMS] == [.5, .5, .5, 1.0]
+            and [arms[arm]["all"]["invalid_labels"] for arm in ARMS] == [0, 0, 48, 0]
             and arms["mopd"]["all"]["orders"][ORDERS[1]]["invalid"] == 48
             and report["paired_strict"]["combined_minus_mopd"]["all"]["gains"] == 48
             and all(counts["gains"] == 8 for group, counts in report["paired_strict"]["combined_minus_mopd"].items()
@@ -395,7 +415,7 @@ def preflight():
                 "environment": ENV, "generation": GENERATION, "llama_server": server, "models": models,
                 "backend_sha256": checked_hash(REPO / "mopd/gguf.py"), "driver_sha256": checked_hash(Path(__file__)),
                 "python": sys.version.split()[0], "primary": "correct in both option orders per triple",
-                "label_policy": "exact uppercase A or B after stripping surrounding whitespace",
+                "label_policy": "grammar-constrained single uppercase A or B, parsed exactly after stripping whitespace",
                 "invalid_policy": "invalid labels are incorrect and counted separately",
                 "error_policy": "incomplete requests abort and are retried on resume",
                 "paired_analysis": "descriptive gains, losses, ties and strict accuracy deltas overall and by family"}

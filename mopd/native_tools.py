@@ -31,6 +31,14 @@ _CALL_END = "</function>\n</tool_call>"
 _PARAMETER_START = re.compile(r"<parameter=([a-z_]+)>\n")
 _PARAMETER_END = "\n</parameter>\n"
 _OBSERVATION_PREFIX = "Tool observation:\n"
+_EMPTY_THINKING = re.compile(r"<think(?:ing)?>\s*</think(?:ing)?>(?=\s*$)")
+
+
+def strip_empty_thinking(text: str, *, enable_thinking: bool) -> str:
+    """Remove a trailing empty reasoning block from a rendered prompt."""
+    if enable_thinking:
+        return text
+    return _EMPTY_THINKING.sub("", text)
 
 
 def native_tool_definitions() -> list[dict]:
@@ -135,4 +143,5 @@ def native_prompt_ids(tokenizer, messages: Sequence[dict[str, str]], *, enable_t
         add_generation_prompt=True,
         enable_thinking=enable_thinking,
     )
-    return tokenizer.encode(text, add_special_tokens=False)
+    return tokenizer.encode(strip_empty_thinking(text, enable_thinking=enable_thinking),
+                            add_special_tokens=False)
