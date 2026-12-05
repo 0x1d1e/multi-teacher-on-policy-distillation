@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mopd"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "accelerate==1.15.0",
+    "bitsandbytes==0.50.2",
+    "datasets==5.1.0",
+    "lm-format-enforcer==0.11.3",
+    "peft==0.21.2",
+    "torch==2.11.0",
+    "transformers==5.24.1",
+    "trl==1.19.0",
+]
+
+[project.scripts]
+mopd-experiment = "mopd.experiments:main"
+
+[tool.setuptools.packages.find]
+include = ["mopd", "mopd.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
