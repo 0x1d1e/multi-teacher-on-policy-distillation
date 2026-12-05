@@ -2,6 +2,28 @@
 
 P-MOPD adds relational distillation and action-conditioned observation prediction to domain-routed on-policy distillation. The hypothesis is that these auxiliary targets improve the private pass rate of the saved student under the same inference caps. The original standard run remains archived at `runs/lfm3-mopd-v1`. The matched pilot has its own standard MOPD runs under `runs/pmopd-v1`. [Base protocol](protocol.md) · [Original MOPD manifest](runs/lfm3-mopd-v1/manifest.json)
 
+## Stage 1 frontier calibration
+
+On 2026-12-06, the frozen LFM3-1.7B base and existing SFT Q8_0 models each attempted all 240 v2 train tasks (12 families of 20, split evenly between coding and debugging). Each prompt supplied the task and starter module. Both arms generated three attempts per task with paired task-and-attempt seeds (root seed 37), temperature 0.45, a 512-new-token cap, and a grammar for one complete Python code fence. Complete valid replacements received private Docker grading. Incomplete or invalid responses counted as unsuccessful attempts. [Stage 1 result record](records/stage1-frontier-v2.json)
+
+| Arm | Passing attempts (pass@1) | Tasks with any pass (pass@3) | Incomplete | Invalid format | Token cap hits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Base | 134/720 (18.61%) | 71/240 (29.58%) | 181 | 0 | 183 |
+| SFT | 98/720 (13.61%) | 56/240 (23.33%) | 25 | 0 | 25 |
+
+On matched tasks, SFT had 13 gains, 28 losses, and 199 ties for a −6.25 percentage-point pass@3 delta. Base passed the overall 20–70% calibration gate. `bounded-routes` and `paragraph-layouts` had zero base passes. Every incomplete response hit the token cap, as did two complete base responses.
+
+All 240 starters failed public grading, and all 240 references passed public and private grading in the final combined runner. The suite recorded 333 tests passed, 1 skipped, and 184 subtests passed. Independent verification checked all 1,440 sample hashes and bindings and reproduced the aggregate counts. Archived holdout plan and report checksums and 80 preexisting fixture fingerprints matched.
+
+The calibration describes these frozen train tasks, model snapshots, and inference budget only. The v2 dev catalog has 48 tasks across 12 families of four (20 coding, 16 debugging, 12 commands). A synthetic exact two-sided sign-flip check with six same-direction nonzero family effects returned p = 0.03125, demonstrating attainable resolution for the dev design. Dev power and efficacy remain unmeasured.
+
+From the repository root, use the recorded source and pinned local assets. Run preflight with `--check`, then run the calibration or reopen completed evidence under the same frozen plan. [Calibration runner](scripts/pmopd_frontier.py)
+
+```bash
+.venv/bin/python -B -m scripts.pmopd_frontier --assets-root "$PWD" --run-dir "$PWD/runs/stage1-frontier-v2" --check
+.venv/bin/python -B -m scripts.pmopd_frontier --assets-root "$PWD" --run-dir "$PWD/runs/stage1-frontier-v2"
+```
+
 ## Results and status
 
 As of 2026-12-06, all 14 train/dev pairs in the fixed seven-arm, two-seed comparison were complete. Each training run took 12 optimizer updates with zero skips. All seven seed-37 arms passed the same two private dev tasks. Across both seeds, none of the 15 planned private-pass contrasts reached statistical significance (all Holm-adjusted p = 1). Alignment and shuffled alignment passed exactly the same tasks at both seeds. JEPA gained one private pass over shuffled JEPA at seed 43 with no losses, a paired delta of +3.125 percentage points (95% family bootstrap interval 0 to +9.375, exact p = 1). Combined had a 0-point delta against both stock and compute. [Full paired matrix report](runs/pmopd-v1/report.json)

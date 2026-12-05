@@ -1,0 +1,141 @@
+{
+  "stage": "1",
+  "date": "2026-12-06",
+  "source_commit": "53c6015a987fb2a125ab254dbe088e3be2083892",
+  "plan_sha256": "4dedbac2ccc5cc05e4563c6945449a35c527ad1331a2a17844e3019a4487f7d3",
+  "catalog": {
+    "version": "v2",
+    "evaluated_split": "train",
+    "train": {"tasks": 240, "families": 12, "tasks_per_family": 20, "domains": {"coding": 120, "debugging": 120}},
+    "dev": {"tasks": 48, "families": 12, "tasks_per_family": 4, "domains": {"coding": 20, "debugging": 16, "commands": 12}}
+  },
+  "protocol": {
+    "model": "LFM3-1.7B Q8_0",
+    "comparison": "Inference-only train-split calibration of the existing frozen base and SFT models.",
+    "prompt": "One user message contains the task specification and current target Python module and requests its complete replacement in one Python code fence. The same message is used for both arms.",
+    "seed_derivation": "Hash the UTF-8 Python JSON encoding of [root seed, task ID, zero-based attempt index] with ensure_ascii=False and default separators. Read the first eight SHA-256 bytes as an unsigned big-endian integer and shift right by one bit. Both arms share this seed, which the backend sends modulo (2**32 - 1).",
+    "grading": {"entrypoint": "mopd.data.grade_candidate", "max_seconds": 30, "rule": "Replace the target module with the parsed source. Grade complete valid responses with private assertions against Docker sandbox execution. Count incomplete and invalid responses as unsuccessful attempts."},
+    "metrics": {"pass_at_1": "Mean per-task fraction of the three attempts that pass private grading.", "pass_at_3": "Fraction of tasks with at least one private pass in three attempts.", "paired_delta": "SFT minus base pass@3 on matched tasks. A gain is an SFT-only pass and a loss is a base-only pass.", "cap_hits": "Attempts with 512 generated tokens."}
+  },
+  "reproducibility": {
+    "gguf_sha256": {"base": "250822691ff2d8949296d0bddb1ac12e04d4b3a38e1d7aca9e91c77f5653a721", "sft": "519595ec6d32442acd68ff1619a4c893235b904dec16bf1582b6c78b65745291"},
+    "llama_server_sha256": "8a9068efa04c6ecb7d4247adcc5d0b92164b1a2f23f693a710948a17bbcddf41",
+    "gpu": {"name": "NVIDIA GeForce RTX 5070 Ti", "driver_version": "617.42"},
+    "sandbox_image": {"reference": "python:3.12-slim", "id": "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"},
+    "backend_options": {"threads": 12, "ctx_size": 8192, "gpu_layers": "auto", "request_timeout": 45, "startup_timeout": 300, "enable_thinking": false, "code_prefix": false},
+    "generation": {
+      "attempts": 3,
+      "seed": 37,
+      "temperature": 0.45,
+      "max_new_tokens": 512,
+      "grammar": "root ::= \"```python\\n\" line+ \"```\"\nline ::= [^`\\r\\n]* \"\\n\""
+    },
+    "backend_sampling": {"top_k": 0, "top_p": 1.0, "min_p": 0.0, "repeat_penalty": 1.0}
+  },
+  "base_pass_at_3_band": {"minimum": 0.2, "maximum": 0.7, "observed": 0.29583333333333334, "within_band": true},
+  "base_zero_pass_at_3_families": ["bounded-routes", "paragraph-layouts"],
+  "overall": {
+    "arms": {
+      "base": {"tasks": 240, "samples": 720, "passing_samples": 134, "pass_at_1": 0.1861111111111111, "pass_at_3_count": 71, "pass_at_3": 0.29583333333333334, "valid_format": 539, "incomplete": 181, "invalid_format": 0, "cap_hits": 183},
+      "sft": {"tasks": 240, "samples": 720, "passing_samples": 98, "pass_at_1": 0.1361111111111111, "pass_at_3_count": 56, "pass_at_3": 0.23333333333333334, "valid_format": 695, "incomplete": 25, "invalid_format": 0, "cap_hits": 25}
+    },
+    "paired_sft_minus_base_any_pass": {"delta": -0.0625, "gains": 13, "losses": 28, "ties": 199}
+  },
+  "by_family": {
+    "binary-labels": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 11, "pass_at_1": 0.18333333333333332, "pass_at_3_count": 5, "pass_at_3": 0.25, "valid_format": 30, "incomplete": 30, "invalid_format": 0, "cap_hits": 30},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 0, "pass_at_1": 0.0, "pass_at_3_count": 0, "pass_at_3": 0.0, "valid_format": 55, "incomplete": 5, "invalid_format": 0, "cap_hits": 5}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": -0.25, "gains": 0, "losses": 5, "ties": 15}
+    },
+    "bounded-routes": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 0, "pass_at_1": 0.0, "pass_at_3_count": 0, "pass_at_3": 0.0, "valid_format": 30, "incomplete": 30, "invalid_format": 0, "cap_hits": 30},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 2, "pass_at_1": 0.03333333333333333, "pass_at_3_count": 2, "pass_at_3": 0.1, "valid_format": 44, "incomplete": 16, "invalid_format": 0, "cap_hits": 16}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": 0.1, "gains": 2, "losses": 0, "ties": 18}
+    },
+    "coin-compositions": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 15, "pass_at_1": 0.25, "pass_at_3_count": 9, "pass_at_3": 0.45, "valid_format": 49, "incomplete": 11, "invalid_format": 0, "cap_hits": 11},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 9, "pass_at_1": 0.15, "pass_at_3_count": 7, "pass_at_3": 0.35, "valid_format": 60, "incomplete": 0, "invalid_format": 0, "cap_hits": 0}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": -0.1, "gains": 0, "losses": 2, "ties": 18}
+    },
+    "eligibility-streaks": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 12, "pass_at_1": 0.2, "pass_at_3_count": 7, "pass_at_3": 0.35, "valid_format": 54, "incomplete": 6, "invalid_format": 0, "cap_hits": 6},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 11, "pass_at_1": 0.18333333333333332, "pass_at_3_count": 5, "pass_at_3": 0.25, "valid_format": 60, "incomplete": 0, "invalid_format": 0, "cap_hits": 0}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": -0.1, "gains": 0, "losses": 2, "ties": 18}
+    },
+    "paragraph-layouts": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 0, "pass_at_1": 0.0, "pass_at_3_count": 0, "pass_at_3": 0.0, "valid_format": 41, "incomplete": 19, "invalid_format": 0, "cap_hits": 19},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 2, "pass_at_1": 0.03333333333333333, "pass_at_3_count": 1, "pass_at_3": 0.05, "valid_format": 59, "incomplete": 1, "invalid_format": 0, "cap_hits": 1}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": 0.05, "gains": 1, "losses": 0, "ties": 19}
+    },
+    "polynomial-values": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 19, "pass_at_1": 0.31666666666666665, "pass_at_3_count": 10, "pass_at_3": 0.5, "valid_format": 53, "incomplete": 7, "invalid_format": 0, "cap_hits": 7},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 14, "pass_at_1": 0.2333333333333333, "pass_at_3_count": 10, "pass_at_3": 0.5, "valid_format": 59, "incomplete": 1, "invalid_format": 0, "cap_hits": 1}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": 0.0, "gains": 0, "losses": 0, "ties": 20}
+    },
+    "sample-buckets": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 14, "pass_at_1": 0.2333333333333333, "pass_at_3_count": 6, "pass_at_3": 0.3, "valid_format": 46, "incomplete": 14, "invalid_format": 0, "cap_hits": 14},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 14, "pass_at_1": 0.2333333333333333, "pass_at_3_count": 7, "pass_at_3": 0.35, "valid_format": 60, "incomplete": 0, "invalid_format": 0, "cap_hits": 0}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": 0.05, "gains": 2, "losses": 1, "ties": 17}
+    },
+    "score-shortlists": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 18, "pass_at_1": 0.3, "pass_at_3_count": 8, "pass_at_3": 0.4, "valid_format": 44, "incomplete": 16, "invalid_format": 0, "cap_hits": 16},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 14, "pass_at_1": 0.23333333333333334, "pass_at_3_count": 5, "pass_at_3": 0.25, "valid_format": 59, "incomplete": 1, "invalid_format": 0, "cap_hits": 1}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": -0.15, "gains": 0, "losses": 3, "ties": 17}
+    },
+    "seat-allocations": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 8, "pass_at_1": 0.13333333333333333, "pass_at_3_count": 6, "pass_at_3": 0.3, "valid_format": 43, "incomplete": 17, "invalid_format": 0, "cap_hits": 18},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 5, "pass_at_1": 0.08333333333333333, "pass_at_3_count": 3, "pass_at_3": 0.15, "valid_format": 59, "incomplete": 1, "invalid_format": 0, "cap_hits": 1}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": -0.15, "gains": 2, "losses": 5, "ties": 13}
+    },
+    "signal-alignment": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 25, "pass_at_1": 0.4166666666666667, "pass_at_3_count": 9, "pass_at_3": 0.45, "valid_format": 60, "incomplete": 0, "invalid_format": 0, "cap_hits": 1},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 10, "pass_at_1": 0.16666666666666666, "pass_at_3_count": 6, "pass_at_3": 0.3, "valid_format": 60, "incomplete": 0, "invalid_format": 0, "cap_hits": 0}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": -0.15, "gains": 1, "losses": 4, "ties": 15}
+    },
+    "stock-dispatch": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 10, "pass_at_1": 0.16666666666666666, "pass_at_3_count": 9, "pass_at_3": 0.45, "valid_format": 40, "incomplete": 20, "invalid_format": 0, "cap_hits": 20},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 17, "pass_at_1": 0.2833333333333333, "pass_at_3_count": 10, "pass_at_3": 0.5, "valid_format": 60, "incomplete": 0, "invalid_format": 0, "cap_hits": 0}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": 0.05, "gains": 5, "losses": 4, "ties": 11}
+    },
+    "tile-pooling": {
+      "arms": {
+        "base": {"tasks": 20, "samples": 60, "passing_samples": 2, "pass_at_1": 0.03333333333333333, "pass_at_3_count": 2, "pass_at_3": 0.1, "valid_format": 49, "incomplete": 11, "invalid_format": 0, "cap_hits": 11},
+        "sft": {"tasks": 20, "samples": 60, "passing_samples": 0, "pass_at_1": 0.0, "pass_at_3_count": 0, "pass_at_3": 0.0, "valid_format": 60, "incomplete": 0, "invalid_format": 0, "cap_hits": 0}
+      },
+      "paired_sft_minus_base_any_pass": {"delta": -0.1, "gains": 0, "losses": 2, "ties": 18}
+    }
+  },
+  "checks": {
+    "runner_exit_status": 0,
+    "independent_verification": {"sample_hashes_and_bindings_verified": 1440, "aggregate_counts_match": true},
+    "completed_run_replay": {"report_bytes_match": true, "report_sha256": "7cc891c39f1f4eb917aa2b6043c9e2534d210ef257dc20da19a7a36b2228023f"},
+    "cap_hits_by_format": {"base": {"incomplete": 181, "valid": 2}, "sft": {"incomplete": 25, "valid": 0}},
+    "train_fixtures": {"tasks": 240, "starter_public_failures": 240, "references_passing_public_and_private": 240},
+    "pytest": {"passed": 333, "skipped": 1, "subtests_passed": 184},
+    "preservation": {"archived_holdout_plan_and_report_checksums_match": true, "preexisting_fixture_fingerprints_match": 80},
+    "dev_sign_flip_resolution": {"input": "synthetic", "test": "exact two-sided family sign flip", "families": 12, "same_direction_nonzero_effects": 6, "p": 0.03125, "interpretation": "Attainable test resolution for the dev family count only."}
+  },
+  "scope": "Descriptive results apply to the frozen v2 train fixtures, model snapshots, and inference budget."
+}
