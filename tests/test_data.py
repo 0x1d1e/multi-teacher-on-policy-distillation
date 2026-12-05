@@ -56,10 +56,40 @@ def test_v2_dev_expands_the_catalog():
     v1_ids = {fixture.id for fixture in v1}
     new_families = {fixture.family: fixture.domain for fixture in v2 if fixture.id not in v1_ids}
     assert Counter(new_families.values()) == {"coding": 4, "debugging": 2, "commands": 2}
-    for split in ("train", "test"):
-        shared = data.load_split(split, seed=79, catalog="v2")
-        assert shared == data.load_split(split, seed=79, catalog="v1")
-        assert family_counts.keys().isdisjoint(fixture.family for fixture in shared)
+    test = data.load_split("test", seed=79, catalog="v2")
+    assert test == data.load_split("test", seed=79, catalog="v1")
+    assert family_counts.keys().isdisjoint(fixture.family for fixture in test)
+    train = data.load_split("train", seed=79, catalog="v2")
+    assert len(train) == 240
+    assert family_counts.keys().isdisjoint(fixture.family for fixture in train)
+
+
+def test_v2_train_contracts_are_distinct_and_single_module():
+    train = data.load_split("train", seed=79, catalog="v2")
+    assert train == data.load_split("train", seed=79, catalog="v2")
+    assert train != data.load_split("train", seed=80, catalog="v2")
+    assert train[:12] == data.load_split("train", seed=79, limit=12, catalog="v2")
+    assert len({fixture.id for fixture in train}) == len({fixture.prompt for fixture in train}) == len(train)
+    assert len({fixture.files[data.SMOKE_FILE] for fixture in train}) == len(train)
+    assert len({fixture.private_test for fixture in train}) == len(train)
+    families = Counter(fixture.family for fixture in train)
+    assert len(families) == 12
+    assert set(families.values()) == {20}
+    assert [fixture.domain for fixture in train[:4]] == ["coding", "debugging"] * 2
+    for domain in ("coding", "debugging"):
+        subset = data.load_split("train", seed=79, domain=domain, catalog="v2")
+        assert {fixture.id for fixture in subset} == {fixture.id for fixture in train if fixture.domain == domain}
+        assert Counter(fixture.family for fixture in subset) == {family: 10 for family in families}
+    for split, catalog in (("train", "v1"), ("dev", "v1"), ("dev", "v2"), ("test", "v1"), ("test", "v2")):
+        other = data.load_split(split, catalog=catalog)
+        assert families.keys().isdisjoint(fixture.family for fixture in other)
+    for fixture in train:
+        edit, = (action for action in fixture.reference_actions if action.kind == "edit")
+        assert edit.path.endswith(".py") and edit.path != data.SMOKE_FILE
+        assert fixture.files.keys() == {data.SMOKE_FILE, edit.path}
+        assert fixture.files[edit.path] == edit.before
+        assert edit.before != edit.after
+        assert fixture.private_test not in str(asdict(fixture.to_task()))
 
 
 def test_unknown_fixture_catalog_is_rejected():
@@ -163,6 +193,21 @@ def local_sandbox_image():
 @pytest.mark.parametrize("fixture", data.load_split("dev", catalog="v2"), ids=lambda fixture: fixture.id)
 def test_v2_dev_reference_passes_public_and_private_grading(local_sandbox_image, fixture):
     data.materialize_reference(fixture)
+
+
+def _frontier_sandbox_samples():
+    train = data.load_split("train", catalog="v2")
+    for index, family in enumerate(sorted({fixture.family for fixture in train})):
+        domain = "coding" if index % 2 == 0 else "debugging"
+        yield next(row for row in train if row.family == family and row.domain == domain)
+
+
+@pytest.mark.parametrize("fixture", list(_frontier_sandbox_samples()), ids=lambda fixture: fixture.id)
+def test_v2_train_baselines_fail_and_references_pass_in_sandbox(local_sandbox_image, fixture):
+    assert not data.grade_public(fixture, fixture.files), fixture.id
+    episode = data.materialize_reference(fixture)
+    edit = next(action for action in fixture.reference_actions if action.kind == "edit")
+    assert episode.candidate_files == {**fixture.files, edit.path: edit.after}
 
 
 def test_exit_before_public_assertions_does_not_earn_a_grade(local_sandbox_image):

@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 Split = Literal["train", "dev", "test"]
 SPLIT_SIZES = {"train": 48, "dev": 16, "test": 24}
-CATALOGS = {"v1": SPLIT_SIZES, "v2": {"train": 48, "dev": 48, "test": 24}}
+CATALOGS = {"v1": SPLIT_SIZES, "v2": {"train": 240, "dev": 48, "test": 24}}
 SMOKE_FILE = "smoke_test.py"
 
 
@@ -983,7 +983,12 @@ def load_split(
         raise ValueError(f"unknown fixture split {split!r}")
     if limit is not None and (type(limit) is not int or limit < 0):
         raise ValueError("limit must be a nonnegative integer")
-    fixtures = list(factories[split]())
+    if catalog == "v2" and split == "train":
+        from .frontier_data import train_fixtures
+
+        fixtures = list(train_fixtures())
+    else:
+        fixtures = list(factories[split]())
     if len(fixtures) != sizes[split] or len({fixture.id for fixture in fixtures}) != len(fixtures):
         raise ValueError(f"invalid fixture catalog for {split}")
     groups: dict[str, list[Fixture]] = {}
