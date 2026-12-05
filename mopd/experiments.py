@@ -174,7 +174,11 @@ def _model_options(parser, *, adapters=False, action_grammar=False, native_tools
 
 
 def _task_options(parser):
+    from .data import CATALOGS
+
     parser.add_argument("--split", choices=("train", "dev", "test"), required=True)
+    parser.add_argument("--catalog", choices=CATALOGS, default=argparse.SUPPRESS,
+                        help="fixture catalog (default: v1)")
     parser.add_argument("--limit", type=_positive_int, required=True, help="number of tasks per run")
     parser.add_argument("--domain", help="restrict the selected corpus to this domain")
     parser.add_argument("--seed", type=_seed, required=True)
@@ -575,6 +579,8 @@ def _validate_args(args):
     if args.stage == "onpolicy-distill":
         cache_path = getattr(args, "platonic_cache", None)
         cache_pin = getattr(args, "platonic_cache_sha256", None)
+        if cache_path and getattr(args, "catalog", "v1") != "v1":
+            raise ValueError("--platonic-cache requires the v1 fixture catalog")
         if cache_path and (not cache_pin or not re.fullmatch(r"[a-f0-9]{64}", cache_pin)):
             raise ValueError("--platonic-cache requires --platonic-cache-sha256 with a lowercase SHA-256 digest")
         if not cache_path and any(hasattr(args, name) for name in (
@@ -603,7 +609,8 @@ def _record_tasks(evidence, task_rows):
 def _fixtures(args, evidence):
     from .data import load_split
 
-    fixtures = load_split(args.split, seed=args.seed, limit=args.limit, domain=args.domain)
+    fixtures = load_split(args.split, seed=args.seed, limit=args.limit, domain=args.domain,
+                          catalog=getattr(args, "catalog", "v1"))
     if len(fixtures) != args.limit:
         raise ValueError(f"requested {args.limit} {args.split} fixtures, found {len(fixtures)}")
     _record_tasks(evidence, [{"id": fixture.id, "family": fixture.family, "domain": fixture.domain,
@@ -1310,8 +1317,10 @@ def _report(run_dirs):
             by_policy.setdefault(result["policy"], {})[result["task_id"]] = float(result["private_passed"])
         options = manifest["arguments"]
         caps = tuple(options[name] for name in ("split", "seed", "max_tokens", "max_turns", "max_seconds", "temperature"))
-        corpus_and_prompt = (manifest["source_sha256"]["data.py"], manifest.get("agent_prompt_sha256"),
-                             manifest.get("public_grading"))
+        catalog = options.get("catalog", "v1")
+        sources = manifest["source_sha256"]
+        corpus_and_prompt = (catalog, sources["data.py"], sources.get("frontier_data.py") if catalog == "v2" else None,
+                             manifest.get("agent_prompt_sha256"), manifest.get("public_grading"))
         for policy, outcomes in by_policy.items():
             measurements.append((f"{run_dir}:{policy}", caps, corpus_and_prompt, outcomes))
     comparisons = []
