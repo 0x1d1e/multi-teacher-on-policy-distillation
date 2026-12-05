@@ -10,7 +10,6 @@ import io
 import json
 import random
 import re
-import shlex
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -1175,7 +1174,7 @@ class _FixtureScorer:
     def command(self, argv: Sequence[str], *, text: bool) -> str:
         if self.workspace is None or text is not True:
             raise _CandidateCheckFailed("invalid private test command")
-        result = self.workspace.execute(shlex.join(argv))
+        result = self.workspace.execute_supervised(list(argv))
         if result.returncode or result.truncated:
             raise _CandidateCheckFailed("candidate command failed")
         return result.output
@@ -1189,8 +1188,7 @@ class _FixtureScorer:
             values = [pack(_host_codec["Probe"]("return", value(None))) if type(value) is FunctionType else pack(value)
                       for value in args]
             wire = json.dumps([module, symbol, first, values], allow_nan=False)
-            command = shlex.join(["python3", "-I", "-B", "-c", _CANDIDATE_RPC, wire])
-            result = self.workspace.execute(command)
+            result = self.workspace.execute_supervised(["python3", "-I", "-B", "-c", _CANDIDATE_RPC, wire])
             if result.returncode or result.truncated:
                 raise _CandidateCheckFailed("candidate call failed")
             try:

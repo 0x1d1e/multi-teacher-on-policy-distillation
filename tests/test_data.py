@@ -1,6 +1,5 @@
 import json
 import os
-import shlex
 import subprocess
 import time
 from collections import Counter
@@ -128,19 +127,20 @@ def test_private_assertions_stay_on_host_and_public_selection_stays_public():
         def __exit__(self, *args):
             pass
 
-        def execute(self, command):
-            assert private_marker not in command
-            module, name, first, args = json.loads(shlex.split(command)[-1])
+        def execute_supervised(self, argv):
+            assert all(private_marker not in arg for arg in argv)
+            module, name, first, args = json.loads(argv[-1])
             assert (module, name, first) == ("billing", "invoice_total", False)
             self.calls.append(args)
             assert args == [["list", ["3.70" if len(self.calls) == 1 else "5.81"]]]
             answer = f"secret-expected-{len(self.calls)}"
-            return CommandResult(0, json.dumps(["ok", answer, args]), False)
+            return CommandResult(0, json.dumps(["ok", answer, args]), False, child_returncode=0)
 
     with patch("mopd.sandbox.Sandbox", Workspace):
         assert data.grade_episode(fixture, episode)
     with (
-        patch.object(Workspace, "execute", return_value=CommandResult(0, "MOPD private checks complete", False)),
+        patch.object(Workspace, "execute_supervised",
+                     return_value=CommandResult(0, "MOPD private checks complete", False, child_returncode=0)),
         patch("mopd.sandbox.Sandbox", Workspace),
     ):
         assert not data.grade_episode(fixture, episode)
@@ -156,27 +156,52 @@ def test_private_assertions_stay_on_host_and_public_selection_stays_public():
 def test_public_grade_rejects_malformed_or_wrong_type_candidate_responses(response, passed):
     fixture = next(row for row in data.load_split("train") if row.id == "train-cached-values-01")
     # This fixture expects integer zero, and plain Python equality accepts False.
-    candidate_response = CommandResult(0, response, False)
+    candidate_response = CommandResult(0, response, False, child_returncode=0)
     with patch("mopd.sandbox.Sandbox") as sandbox:
         workspace = sandbox.return_value.__enter__.return_value
-        workspace.execute.return_value = candidate_response
+        workspace.execute_supervised.return_value = candidate_response
         assert data.grade_public(fixture, fixture.files) is passed
-        workspace.execute.assert_called_once()
+        workspace.execute_supervised.assert_called_once()
 
 
 def test_public_grade_distinguishes_candidate_and_startup_timeouts():
     fixture = next(row for row in data.load_split("train") if row.family == "invoice")
     with patch("mopd.sandbox.Sandbox") as sandbox:
         workspace = sandbox.return_value.__enter__.return_value
-        workspace.execute.side_effect = SandboxTimeout("candidate exhausted its workspace deadline")
+        workspace.execute_supervised.side_effect = SandboxTimeout("candidate exhausted its workspace deadline")
         assert not data.grade_public(fixture, fixture.files)
         sandbox.return_value.__enter__.side_effect = SandboxTimeout("startup timed out")
         with pytest.raises(SandboxTimeout, match="startup timed out"):
             data.grade_public(fixture, fixture.files)
         sandbox.return_value.__enter__.side_effect = None
-        workspace.execute.side_effect = SandboxError("Docker transport unavailable")
+        workspace.execute_supervised.side_effect = SandboxError("Docker transport unavailable")
         with pytest.raises(SandboxError, match="transport unavailable"):
             data.grade_public(fixture, fixture.files)
+
+
+@pytest.mark.parametrize(("script", "output"), [
+    ("from billing import invoice_total\nassert invoice_total([]) == '0.00'\n",
+     '["ok", "0.00", [["list", []]]]'),
+    ("from subprocess import check_output\nassert check_output(['python', 'report.py'], text=True) == 'complete'\n",
+     "complete"),
+], ids=["function-call", "command"])
+def test_private_grade_distinguishes_unconfirmed_docker_exit_from_child_failure(script, output):
+    fixture = replace(next(row for row in data.load_split("train") if row.family == "invoice"), private_test=script)
+    with patch("mopd.sandbox.Sandbox") as sandbox:
+        workspace = sandbox.return_value.__enter__.return_value
+        workspace.execute.return_value = CommandResult(125, "Docker exec failed", False)
+        command = workspace.execute_supervised
+        command.side_effect = SandboxError("Docker exec did not confirm the child status (Docker exit 125)")
+        with pytest.raises(SandboxError, match="did not confirm the child status"):
+            data.grade_candidate(fixture, fixture.files)
+        command.assert_called_once()
+        assert isinstance(command.call_args.args[0], list)
+
+        command.side_effect = None
+        command.return_value = CommandResult(1, output, False, child_returncode=1)
+        assert not data.grade_candidate(fixture, fixture.files)
+        command.return_value = CommandResult(0, output, False, child_returncode=0)
+        assert data.grade_candidate(fixture, fixture.files)
 
 
 @pytest.fixture(scope="module")

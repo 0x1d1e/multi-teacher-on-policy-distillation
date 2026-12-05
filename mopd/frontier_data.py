@@ -464,6 +464,13 @@ def _binary_labels() -> Iterable[Fixture]:
             rank = index - base
             return (width, index), labels[rank] if 0 <= rank < len(labels) else None
 
+        width = 64
+        positions = [(offset + 1) * width // (ones + 1) for offset in range(ones)]
+        interior = "".join("1" if offset in positions else "0" for offset in range(width))
+        # A preceding label first differs by having a zero at one of these ones.
+        rank = sum(comb(width - position - 1, ones - offset) for offset, position in enumerate(positions))
+        if descending:
+            rank = comb(width, ones) - 1 - rank
         order = "descending" if descending else "ascending"
         yield _fixture(
             "binary-labels", number, "binary_label_at(width, index)",
@@ -497,7 +504,8 @@ def _binary_labels() -> Iterable[Fixture]:
             [case(ones + 2 + number % 4, comb(ones + 2 + number % 4, ones) + base - 1), case(ones + 2, base)],
             [case(10, 1), case(ones + 5, base + number), case(ones, base),
              case(ones - 1, base), case(ones + 1, comb(ones + 1, ones) + base),
-             ((64, base), "1" * ones + "0" * (64 - ones) if descending else "0" * (64 - ones) + "1" * ones)],
+             ((width, base), "1" * ones + "0" * (width - ones) if descending else "0" * (width - ones) + "1" * ones),
+             ((width, rank + base), interior)],
         )
 
 
@@ -561,7 +569,8 @@ def _bounded_routes() -> Iterable[Fixture]:
             [case(ties[:-1], "a", "z"), case(ties + [("x", "x", 0)], "a", "z"),
              case(chain + [("stop-0", f"stop-{limit}", 9 * number)], "stop-0", f"stop-{limit}"),
              case(chain + [(f"stop-{limit}", "done", 1), ("stop-0", "done", 20 * number)], "stop-0", "done"),
-             case([("g", "h", number)], "h", "g"), case([], "g", "g")],
+             case([("g", "h", number)], "h", "g"), case([], "g", "g"),
+             (([("a", "z", 0), ("z", "z", 0)], "a", "z"), (0, ["a", "z"]))],
         )
 
 
