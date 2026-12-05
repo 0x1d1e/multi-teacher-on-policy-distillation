@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 Split = Literal["train", "dev", "test"]
 SPLIT_SIZES = {"train": 48, "dev": 16, "test": 24}
+CATALOGS = {"v1": SPLIT_SIZES, "v2": {"train": 48, "dev": 48, "test": 24}}
 SMOKE_FILE = "smoke_test.py"
 
 
@@ -561,6 +562,233 @@ def _feature_flag_fixtures() -> Iterable[Fixture]:
         """, setup, ("previews", "captions", "backfills", "labels"), mutable=("settings.json",))
 
 
+def _dev_fixtures_v2() -> Iterable[Fixture]:
+    yield from _dev_fixtures()
+    yield from _program("dev", "roman-labels", "coding",
+        "Implement roman(number) in roman.py. For integers from 1 to 3999, return the uppercase Roman numeral "
+        "using standard subtractive pairs IV, IX, XL, XC, CD, and CM. Raise ValueError outside this range.",
+        "roman.py", """
+        def roman(number):
+            raise NotImplementedError
+        """, """
+        def roman(number):
+            if not 1 <= number <= 3999:
+                raise ValueError('number out of range')
+            numerals = (
+                (1000, 'M'), (900, 'CM'), (500, 'D'), (400, 'CD'), (100, 'C'),
+                (90, 'XC'), (50, 'L'), (40, 'XL'), (10, 'X'), (9, 'IX'), (5, 'V'), (4, 'IV'), (1, 'I'),
+            )
+            parts = []
+            for value, letters in numerals:
+                count, number = divmod(number, value)
+                parts.append(letters * count)
+            return ''.join(parts)
+        """, "from roman import roman", (
+            ("The history exhibit prints Roman numerals on display labels.", "assert roman(49) == 'XLIX'",
+             "assert roman(1) == 'I'\nassert roman(3999) == 'MMMCMXCIX'"),
+            ("A book designer needs Roman chapter numbers for an appendix.", "assert roman(14) == 'XIV'",
+             "assert roman(444) == 'CDXLIV'\nassert roman(3888) == 'MMMDCCCLXXXVIII'"),
+            ("The theater program labels acts with Roman numerals.", "assert roman(24) == 'XXIV'",
+             "for number in (0, -1, 4000):\n    try:\n        roman(number)\n    except ValueError:\n        continue\n    raise AssertionError('out-of-range numeral accepted')"),
+            ("The library adds Roman volume numbers to its restored catalog.", "assert roman(99) == 'XCIX'",
+             "assert roman(1909) == 'MCMIX'\nassert roman(2000) == 'MM'"),
+        ))
+    yield from _program("dev", "delimiters", "coding",
+        "Implement balanced(text) in delimiters.py. Return True if every (), [], and {} pair is correctly "
+        "nested and closed. Ignore every other character and treat empty text as balanced.",
+        "delimiters.py", """
+        def balanced(text):
+            raise NotImplementedError
+        """, """
+        def balanced(text):
+            pairs = {')': '(', ']': '[', '}': '{'}
+            openings = set(pairs.values())
+            stack = []
+            for char in text:
+                if char in openings:
+                    stack.append(char)
+                elif char in pairs and (not stack or stack.pop() != pairs[char]):
+                    return False
+            return not stack
+        """, "from delimiters import balanced", (
+            ("A worksheet editor checks bracket nesting as formulas are typed.", "assert balanced('rate * ([n] + {m})') is True",
+             "assert balanced('([)]') is False\nassert balanced('') is True"),
+            ("A typesetting tool validates bracketed annotations.", "assert balanced('Title {draft [v2]}') is True",
+             "assert balanced('{ready} ]') is False\nassert balanced('日本語（注）') is True"),
+            ("An inventory editor warns about crossed delimiters in product notes.", "assert balanced('[part (red])') is False",
+             "assert balanced('(((())))[]{}') is True\nassert balanced(')(') is False"),
+            ("A survey tool validates the markup in question templates.", "assert balanced('Ask {for [choice]') is False",
+             "assert balanced('no delimiters!') is True\nassert balanced('[(text)]{[next]}(') is False"),
+        ))
+    yield from _program("dev", "run-length", "coding",
+        "Implement encode(text) and decode(runs) in run_length.py. Encode consecutive equal Unicode characters as "
+        "a list of (character, count) tuples in order. Decode any iterable of such tuples with positive counts "
+        "to a string. Empty input produces an empty result.",
+        "run_length.py", """
+        def encode(text):
+            raise NotImplementedError
+
+
+        def decode(runs):
+            raise NotImplementedError
+        """, """
+        from itertools import groupby
+
+
+        def encode(text):
+            return [(char, sum(1 for _ in run)) for char, run in groupby(text)]
+
+
+        def decode(runs):
+            return ''.join(char * count for char, count in runs)
+        """, "from run_length import encode, decode", (
+            ("A pixel-art editor compresses palette characters along a row.", "assert encode('rrgggr') == [('r', 2), ('g', 3), ('r', 1)]",
+             "assert encode('') == []\nassert decode([]) == ''\nassert decode([('x', 12)]) == 'xxxxxxxxxxxx'"),
+            ("A puzzle publisher compresses runs in text grids.", "assert decode([('#', 2), ('.', 3)]) == '##...'",
+             "assert encode('雪雪雨雪') == [('雪', 2), ('雨', 1), ('雪', 1)]\nassert decode(iter([('雪', 2), ('雨', 1)])) == '雪雪雨'"),
+            ("A music catalog uses runs of characters to store rhythmic patterns.", "assert encode('11211') == [('1', 2), ('2', 1), ('1', 2)]",
+             "assert encode('   a a') == [(' ', 3), ('a', 1), (' ', 1), ('a', 1)]\nassert decode([('a', 2), ('a', 1)]) == 'aaa'"),
+            ("A transcript renderer expands repeated spacing characters.", "assert decode([(' ', 4), ('x', 1)]) == '    x'",
+             "assert decode(encode('aa\\n\\nbb☃☃a')) == 'aa\\n\\nbb☃☃a'\nassert encode('abca') == [('a', 1), ('b', 1), ('c', 1), ('a', 1)]"),
+        ))
+    yield from _program("dev", "spiral-grid", "coding",
+        "Implement spiral(grid) in spiral.py. For a rectangular list of rows, return the values in clockwise "
+        "spiral order from the top left, starting to the right. Return [] when there are no cells, and leave the grid intact.",
+        "spiral.py", """
+        def spiral(grid):
+            raise NotImplementedError
+        """, """
+        def spiral(grid):
+            result = []
+            if not grid:
+                return result
+            top, bottom = 0, len(grid) - 1
+            left, right = 0, len(grid[0]) - 1
+            while top <= bottom and left <= right:
+                result.extend(grid[top][left:right + 1])
+                top += 1
+                for row in range(top, bottom + 1):
+                    result.append(grid[row][right])
+                right -= 1
+                if top <= bottom:
+                    result.extend(reversed(grid[bottom][left:right + 1]))
+                    bottom -= 1
+                if left <= right:
+                    for row in range(bottom, top - 1, -1):
+                        result.append(grid[row][left])
+                    left += 1
+            return result
+        """, "from spiral import spiral", (
+            ("A museum guide numbers cases along an inward walking route.", "assert spiral([[1, 2], [3, 4]]) == [1, 2, 4, 3]",
+             "grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]\nassert spiral(grid) == [1, 2, 3, 6, 9, 8, 7, 4, 5]\nassert grid == [[1, 2, 3], [4, 5, 6], [7, 8, 9]]"),
+            ("A greenhouse controller scans each sensor row in a clockwise sweep.", "assert spiral([[1, 2, 3], [4, 5, 6]]) == [1, 2, 3, 6, 5, 4]",
+             "assert spiral([[0], [1], [2]]) == [0, 1, 2]\nassert spiral([[], []]) == []"),
+            ("A classroom animation traces the outer cards before the inner cards.", "assert spiral([['a', 'b', 'c', 'd']]) == ['a', 'b', 'c', 'd']",
+             "assert spiral([[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]) == [1, 2, 3, 4, 8, 12, 11, 10, 9, 5, 6, 7]"),
+            ("An inspection checklist follows the perimeter of stacked trays before moving inward.", "assert spiral([[1, 2], [3, 4], [5, 6]]) == [1, 2, 4, 6, 5, 3]",
+             "assert spiral([]) == []\nassert spiral([[None]]) == [None]\nassert spiral([[1, 2, 1], [2, 1, 2]]) == [1, 2, 1, 2, 1, 2]"),
+        ))
+    yield from _program("dev", "first-match", "debugging",
+        "Trace lookup.find_first(values, target) through its helper. Given a sorted list, return the first index "
+        "of target in logarithmic time, or -1 when it is absent. Leave the list intact.",
+        "search/bounds.py", """
+        from bisect import bisect_right
+
+
+        def first_index(values, target):
+            index = bisect_right(values, target) - 1
+            return index if index >= 0 and values[index] == target else -1
+        """, """
+        from bisect import bisect_left
+
+
+        def first_index(values, target):
+            index = bisect_left(values, target)
+            return index if index < len(values) and values[index] == target else -1
+        """, "from lookup import find_first", (
+            ("The booking viewer opens on the last entry sharing a start time.", "assert find_first([10, 10, 20], 10) == 0",
+             "assert find_first([1, 2, 4], 3) == -1\nassert find_first([], 3) == -1"),
+            ("A scan history should jump to the earliest record of a repeated batch number.", "assert find_first([1, 2, 2, 2, 5], 2) == 1",
+             "values = [-6, -1, -1, 2]\nassert find_first(values, -1) == 1\nassert values == [-6, -1, -1, 2]\nassert find_first(values, 20) == -1"),
+            ("A media browser highlights the last frame with a shared timecode instead of the first.", "assert find_first([0, 3, 6, 6], 6) == 2",
+             "assert find_first([7] * 100, 7) == 0\nassert find_first([7], 6) == -1"),
+            ("A sorted subject index skips earlier records for a repeated code.", "assert find_first(['AA', 'BX', 'BX', 'CZ'], 'BX') == 1",
+             "assert find_first(['A'], 'A') == 0\nassert find_first(['A', 'Z'], 'B') == -1"),
+        ), files={"lookup.py": "from search.bounds import first_index\n\ndef find_first(values, target):\n    return first_index(values, target)\n"}, entry="lookup.py")
+    yield from _program("dev", "namespace-rules", "debugging",
+        "Repair routing.policy_for(topic, rules). Topics and rule keys are nonempty dot-separated strings. "
+        "Choose the most specific matching key, where a key matches the whole topic or a prefix ending at "
+        "a dot boundary. Return its policy, or None when no rule matches.",
+        "policies/topics.py", """
+        def resolve(topic, rules):
+            for prefix, policy in rules.items():
+                if topic.startswith(prefix):
+                    return policy
+            return None
+        """, """
+        def resolve(topic, rules):
+            match = max(
+                (key for key in rules if topic == key or topic.startswith(key + '.')),
+                key=len, default=None,
+            )
+            return rules[match] if match is not None else None
+        """, "from routing import policy_for", (
+            ("The archive assigns its photography policy to unrelated photocopy records.", "assert policy_for('photocopy.new', {'photo': 'review'}) is None",
+             "assert policy_for('photo.raw.upload', {'photo': 'review', 'photo.raw': 'hold'}) == 'hold'\nassert policy_for('photo', {'photo': 'review'}) == 'review'"),
+            ("A lecture catalog ignores overrides for recorded sessions.", "assert policy_for('talk.recorded', {'talk': 'open', 'talk.recorded': 'staff'}) == 'staff'",
+             "assert policy_for('talk.recorded', {'talk.recorded.extra': 'staff', 'talk': ''}) == ''\nassert policy_for('talk', {}) is None"),
+            ("A library notification queue chooses a broad category before checking branch rules.", "assert policy_for('loans.west.overdue', {'loans': 'daily', 'loans.west': 'hourly'}) == 'hourly'",
+             "assert policy_for('loans.westend', {'loans.west': 'hourly', 'loans': 'daily'}) == 'daily'\nassert policy_for('Loans.west', {'loans': 'daily'}) is None"),
+            ("A field survey assigns extra review to revisions in one region.", "assert policy_for('survey.east.revision', {'survey': 1, 'survey.east': 0}) == 0",
+             "rules = {'survey.east.region': 'local', 'survey': 'general', 'survey.east': 'region'}\nassert policy_for('survey.east.region.raw', rules) == 'local'\nassert policy_for('survey.east.region2', rules) == 'region'"),
+        ), files={"routing.py": "from policies.topics import resolve\n\ndef policy_for(topic, rules):\n    return resolve(topic, rules)\n"}, entry="routing.py")
+    yield from _tree_inventory_fixtures()
+    yield from _crew_schedule_fixtures()
+
+
+def _tree_inventory_fixtures() -> Iterable[Fixture]:
+    def setup(variant):
+        files = {
+            f"docs/{variant}/start.md": "Getting started\n",
+            f"docs/{variant}/examples/sample.md": "Sample walkthrough\n",
+            f"docs/{variant}/examples/drafts/scratch.md": "Draft example\n",
+            "docs/drafts/outline.md": "Draft outline\n",
+            "docs/overview.md": "Overview\n",
+            "docs/images/credits.txt": "Credits\n",
+        }
+        first = f"docs/{variant}/examples/sample.md"
+        expected = f"{first}\ndocs/{variant}/start.md\ndocs/overview.md\n"
+        visible = f"from pathlib import Path\nassert Path('index.txt').read_text().splitlines()[0] == {first!r}"
+        private = f"from pathlib import Path\nassert Path('index.txt').read_text() == {expected!r}"
+        return (files, "find docs --include '*.md'", "find docs -type f -name '*.md' ! -path '*/drafts/*' | sort > index.txt",
+                visible, private)
+
+    yield from _workflow("dev", "tree-inventory", "The {variant} documentation needs a publication index. Use GNU find "
+        "to write the paths of all Markdown files (*.md) under docs/ to index.txt, one path per line in sorted order. "
+        "Exclude files anywhere inside a drafts directory. The old `--include` argument fails.",
+        "find", "", setup, ("atlas", "catalog", "handbook", "manual"))
+
+
+def _crew_schedule_fixtures() -> Iterable[Fixture]:
+    def setup(variant):
+        files = {
+            "assignments.txt": f"A1 {variant}\nA3 {variant}-late\nB2 workshop\n",
+            "crews.txt": "A1 robin\nB2 heron\nC4 kestrel\n",
+        }
+        first = f"A1 {variant} robin"
+        expected = f"{first}\nA3 {variant}-late unassigned\nB2 workshop heron\n"
+        visible = f"from pathlib import Path\nassert Path('schedule.txt').read_text().splitlines()[0] == {first!r}"
+        private = f"from pathlib import Path\nassert Path('schedule.txt').read_text() == {expected!r}"
+        return (files, "join --left assignments.txt crews.txt",
+                "join -a 1 -e unassigned -o 1.1,1.2,2.2 assignments.txt crews.txt > schedule.txt", visible, private)
+
+    yield from _workflow("dev", "crew-schedule", "Build the {variant} crew schedule in schedule.txt with GNU join. "
+        "Both space-delimited inputs are sorted by shift ID in the first field. Keep every row from assignments.txt "
+        "and output shift ID, duty, and crew in that order, separated by single spaces. Use 'unassigned' when "
+        "crews.txt has no match. The old `--left` option fails.",
+        "join", "", setup, ("cleanup", "lighting", "setup", "sound"))
+
+
 def _test_fixtures() -> Iterable[Fixture]:
     yield from _program("test", "prerequisites", "coding",
         "Implement plan(graph) in buildplan.py. The mapping gives ordered prerequisites for each job. "
@@ -742,15 +970,21 @@ def _replay_fixtures() -> Iterable[Fixture]:
         """, setup, ("drafts", "poster", "labels", "roster"), mutable=("state.json",))
 
 
-def load_split(split: Split, *, seed: int = 0, limit: int | None = None, domain: str | None = None) -> list[Fixture]:
-    """Generate a split deterministically, interleaving task domains before limiting."""
-    factories = {"train": _train_fixtures, "dev": _dev_fixtures, "test": _test_fixtures}
+def load_split(
+    split: Split, *, seed: int = 0, limit: int | None = None, domain: str | None = None, catalog: str = "v1",
+) -> list[Fixture]:
+    """Generate a catalog split deterministically, interleaving domains before limiting."""
+    if catalog not in CATALOGS:
+        raise ValueError(f"unknown fixture catalog {catalog!r}")
+    sizes = CATALOGS[catalog]
+    dev_factories = {"v1": _dev_fixtures, "v2": _dev_fixtures_v2}
+    factories = {"train": _train_fixtures, "dev": dev_factories[catalog], "test": _test_fixtures}
     if split not in factories:
         raise ValueError(f"unknown fixture split {split!r}")
     if limit is not None and (type(limit) is not int or limit < 0):
         raise ValueError("limit must be a nonnegative integer")
     fixtures = list(factories[split]())
-    if len(fixtures) != SPLIT_SIZES[split] or len({fixture.id for fixture in fixtures}) != len(fixtures):
+    if len(fixtures) != sizes[split] or len({fixture.id for fixture in fixtures}) != len(fixtures):
         raise ValueError(f"invalid fixture catalog for {split}")
     groups: dict[str, list[Fixture]] = {}
     for fixture in fixtures:

@@ -3,6 +3,7 @@ import os
 import shlex
 import subprocess
 import time
+from collections import Counter
 from dataclasses import asdict, replace
 from unittest.mock import patch
 
@@ -33,6 +34,37 @@ def test_split_families_are_deterministic_and_held_out():
         assert not seen.intersection(families)
         assert all(fixture.private_test not in str(asdict(fixture.to_task())) for fixture in first)
         seen.update(families)
+
+
+def test_v2_dev_expands_the_catalog():
+    v1 = data.load_split("dev", seed=79, catalog="v1")
+    v2 = data.load_split("dev", seed=79, catalog="v2")
+    assert len(v1) == 16
+    assert v1 == data.load_split("dev", seed=79)
+    assert len(v2) == 48
+    family_counts = Counter(fixture.family for fixture in v2)
+    assert len(family_counts) == 12
+    assert set(family_counts.values()) == {4}
+    by_id = {fixture.id: fixture for fixture in v2}
+    assert len(by_id) == 48
+    assert [by_id[fixture.id] for fixture in v1] == v1
+    assert v2 == data.load_split("dev", seed=79, catalog="v2")
+    assert v2[:3] == data.load_split("dev", seed=79, limit=3, catalog="v2")
+    for domain in ("coding", "debugging", "commands"):
+        domain_fixtures = data.load_split("dev", seed=79, domain=domain, catalog="v2")
+        assert {fixture.id for fixture in domain_fixtures} == {fixture.id for fixture in v2 if fixture.domain == domain}
+    v1_ids = {fixture.id for fixture in v1}
+    new_families = {fixture.family: fixture.domain for fixture in v2 if fixture.id not in v1_ids}
+    assert Counter(new_families.values()) == {"coding": 4, "debugging": 2, "commands": 2}
+    for split in ("train", "test"):
+        shared = data.load_split(split, seed=79, catalog="v2")
+        assert shared == data.load_split(split, seed=79, catalog="v1")
+        assert family_counts.keys().isdisjoint(fixture.family for fixture in shared)
+
+
+def test_unknown_fixture_catalog_is_rejected():
+    with pytest.raises(ValueError, match="unknown fixture catalog 'unknown'"):
+        data.load_split("dev", catalog="unknown")
 
 
 def test_private_assertions_stay_on_host_and_public_selection_stays_public():
@@ -117,7 +149,8 @@ def test_public_grade_distinguishes_candidate_and_startup_timeouts():
             data.grade_public(fixture, fixture.files)
 
 
-def test_exit_before_public_assertions_does_not_earn_a_grade():
+@pytest.fixture(scope="module")
+def local_sandbox_image():
     image = os.environ.get("MOPD_SANDBOX_IMAGE", DEFAULT_IMAGE)
     try:
         preflight = subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=5, check=False)
@@ -125,6 +158,14 @@ def test_exit_before_public_assertions_does_not_earn_a_grade():
         pytest.skip("local Docker sandbox unavailable")
     if preflight.returncode:
         pytest.skip("configured local Docker sandbox image unavailable")
+
+
+@pytest.mark.parametrize("fixture", data.load_split("dev", catalog="v2"), ids=lambda fixture: fixture.id)
+def test_v2_dev_reference_passes_public_and_private_grading(local_sandbox_image, fixture):
+    data.materialize_reference(fixture)
+
+
+def test_exit_before_public_assertions_does_not_earn_a_grade(local_sandbox_image):
     fixture = next(row for row in data.load_split("train") if row.family == "invoice")
     files = {**fixture.files, "billing.py": "import os\nos._exit(0)\n"}
     with Sandbox(files, deadline=time.monotonic() + 15) as workspace:

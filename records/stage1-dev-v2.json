@@ -1,0 +1,39 @@
+{
+  "stage": "1a",
+  "date": "2026-12-06",
+  "change": "Versioned fixture catalog with v2 dev expansion",
+  "catalog_sizes": {
+    "v1": {
+      "train": 48,
+      "dev": 16,
+      "test": 24
+    },
+    "v2": {
+      "train": 48,
+      "dev": 48,
+      "test": 24
+    }
+  },
+  "v2_dev_families": [
+    "slugs",
+    "renewals",
+    "quoted-csv",
+    "feature-flag",
+    "roman-labels",
+    "delimiters",
+    "run-length",
+    "spiral-grid",
+    "first-match",
+    "namespace-rules",
+    "tree-inventory",
+    "crew-schedule"
+  ],
+  "v2_dev_domains": {
+    "coding": 12,
+    "debugging": 8,
+    "commands": 8
+  },
+  "preserved": "v1 fixture content, ordering, and sizes are unchanged; load_split defaults to v1.",
+  "verification": "tests/test_data.py: 61 passed, including reference public/private grading for all 48 v2 dev fixtures in the Docker sandbox.",
+  "remaining": "v2 train is still the saturated 48-task v1 set; the 200-500 task frontier pool and base pass-rate measurement are next."
+}
