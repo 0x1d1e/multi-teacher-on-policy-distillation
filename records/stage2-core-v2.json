@@ -1,0 +1,187 @@
+{
+  "stage": "2",
+  "date": "2026-12-06",
+  "experiment": "First same-tokenizer v2 dev pilot",
+  "status": "exploratory",
+  "plan_sha256": "4de5a13312bd536106ebd78023e5e0cd4436047f063c275b2a83817a0da30a63",
+  "protocol": {
+    "model": "LFM3-1.7B",
+    "revision": "f382538cba9c99c6706a608e91c567c7b530b751",
+    "quantization": "4bit",
+    "catalog": "v2",
+    "dev": {"tasks": 48, "families": 12, "tasks_per_family": 4, "seed": 37, "policy": "pass@1", "temperature": 0, "max_tokens": 1024, "max_turns": 8, "max_seconds": 45, "grader_seconds": 30},
+    "action_protocol": "JSON parser, native XML tools disabled, action grammar enforcement disabled, thinking disabled. Private grading used the selected submission.",
+    "sft": {"seed": 37, "verified_train_references": 240, "optimizer_steps": 240, "learning_rate": 0.00015, "chunk_tokens": 64, "external_actions": false, "teacher_labels": false},
+    "cached_rollouts": {"policy": "pass@1", "temperature": 1, "max_tokens": 768, "max_turns": 4, "max_seconds": 45},
+    "cached_training": {
+      "initial_adapter": "sft-s37",
+      "teachers": {"coding": "runs/lfm3-specialist-coding-v1/adapter", "debugging": "runs/lfm3-specialist-debugging-v1/adapter"},
+      "teacher_routing": "domain",
+      "endpoint_logits": "specialist",
+      "shift_logits": "specialist minus historical precursor plus frozen v2 SFT anchor",
+      "precursor": "runs/lfm3-sft-v1/adapter",
+      "behavior_scores": "teacher-forced rescoring of the rollout policy",
+      "advantage_regulation": "log",
+      "learning_rate": 0.00002,
+      "chunk_tokens": 96,
+      "rounds": [
+        {"seed": 37, "train_tasks": 12, "optimizer_steps": 12, "prefix_tokens_per_rollout": 128, "rollouts": "shared SFT"},
+        {"seed": 43, "train_tasks": 12, "optimizer_steps": 12, "prefix_tokens_per_rollout": 256, "rollouts": "each arm's own round-one adapter, with a fresh optimizer"}
+      ]
+    }
+  },
+  "arms": {
+    "base-dev": {
+      "manifest_sha256": "0e92f78953176e3d81f6c7ce27a5042b7d10e7d376314bc947f98f18c7bbdea9",
+      "results_sha256": "371506545e84aaf6e6792e253c99719e16382db5b4fdc8e29ed03128b78a8d88",
+      "public_pass": 0, "private_pass": 0, "submissions_selected": 0, "no_selection": 48, "wall_overrun_tasks": 0, "peak_vram_bytes": 2396592640
+    },
+    "sft-s37-dev": {
+      "manifest_sha256": "f84c642e80171b66c46e3ffda2df495af7da9a8fd4eecfa1dae0a1009efbc42b",
+      "results_sha256": "b0ae9a1e6d416077e51e125d8eaf385a87e226b61bbc6f63f1fdcdbb47a993f8",
+      "public_pass": 13, "private_pass": 11, "submissions_selected": 25, "no_selection": 23, "wall_overrun_tasks": 5, "peak_vram_bytes": 2499170816
+    },
+    "endpoint-dev": {
+      "manifest_sha256": "a1eaa58fd865278ad1576574cfab220866fc0dead84b91348e2855a4b35201d9",
+      "results_sha256": "2080263e9d4fd1ed5da05865c676b1b2e92ea255abdeb9c54d04722768b23aa5",
+      "public_pass": 13, "private_pass": 11, "submissions_selected": 20, "no_selection": 28, "wall_overrun_tasks": 4, "peak_vram_bytes": 2499811840
+    },
+    "shift-dev": {
+      "manifest_sha256": "a1a59990a5ae6bd3441a8a8ab2dd2d31fd8c11fc9156587d58fb7c38cc4811e4",
+      "results_sha256": "79166aa3908060d949ea14f3754fc903fea396f8a98dfb99c4bacdf5244f3e6c",
+      "public_pass": 14, "private_pass": 11, "submissions_selected": 29, "no_selection": 19, "wall_overrun_tasks": 2, "peak_vram_bytes": 2495760896
+    }
+  },
+  "base_protocol_observation": "The frozen base used no adapter. All 384 response prefixes across 48 episodes opened with an XML tool call under the JSON protocol. Zero actions parsed and every episode reached the turn cap without submitting. The 0/48 describes this interface and budget. Native XML evaluation was outside this comparison.",
+  "paired_private_pass": {
+    "pairs_per_contrast": 48,
+    "unavailable_per_contrast": 0,
+    "inference": "95% percentile bootstrap over families, 10000 draws with seed 37, and an exact two-sided family sign-flip test. Unlisted family net gains are zero. Single dev evaluation seed and no holdout evaluation. The zero-width endpoint interval describes the observed task outcomes.",
+    "base_minus_sft": {"gains": 0, "losses": 11, "ties": 37, "delta": -0.22916666666666666, "bootstrap_95_ci": [-0.4791666666666667, 0], "sign_flip_p": 0.25, "family_net_gains": {"run-length": -4, "feature-flag": -4, "delimiters": -3}},
+    "endpoint_minus_sft": {"gains": 0, "losses": 0, "ties": 48, "delta": 0, "bootstrap_95_ci": [0, 0], "sign_flip_p": 1, "family_net_gains": {}},
+    "shift_minus_sft": {"gains": 1, "losses": 1, "ties": 46, "delta": 0, "bootstrap_95_ci": [-0.0625, 0.0625], "sign_flip_p": 1, "family_net_gains": {"spiral-grid": 1, "delimiters": -1}},
+    "shift_minus_endpoint": {"gains": 1, "losses": 1, "ties": 46, "delta": 0, "bootstrap_95_ci": [-0.0625, 0.0625], "sign_flip_p": 1, "family_net_gains": {"spiral-grid": 1, "delimiters": -1}},
+    "shift_gain_task": "dev-spiral-grid-02",
+    "shift_loss_task": "dev-delimiters-02"
+  },
+  "gates": {
+    "positive_paired_shift_delta_vs_sft": false,
+    "fewer_sft_pass_to_fail_flips_than_endpoint": false,
+    "all_outcomes_available": true,
+    "conclusion": "This pilot supports neither an improvement gate nor a retention gate. Retention here measures SFT-to-fail flips on the same dev set. The early-prefix training design leaves whole-action and submit learning unresolved."
+  },
+  "cache_exposure": {
+    "scope": "Coverage counts recorded action tokens, before and after the early prefix cap. Scored tokens equaled retained tokens in each arm. This budget cut through most edit actions and excluded every recorded submit.",
+    "shared_round_1": {
+      "scored_tokens": 1536, "recorded_tokens": 4229,
+      "edit": {"kept_tokens": 1293, "recorded_tokens": 3867, "whole_turns": 0, "partial_turns": 12, "omitted_turns": 0},
+      "submit": {"kept_tokens": 0, "recorded_tokens": 28, "omitted_turns": 4},
+      "shift_mean_target_minus_behavior_nats": -0.004740636524666585,
+      "endpoint_mean_target_minus_behavior_nats": -0.5851136583995419,
+      "mean_absolute_target_difference_nats": 0.5971269543419674,
+      "positive_advantage_sign_agreement": 0.408203125,
+      "observation": "Both objectives scored identical behavior tokens in round one, yet their advantages differed on that early prefix."
+    },
+    "shift_round_2": {
+      "scored_tokens": 3053, "recorded_tokens": 4431,
+      "edit": {"kept_tokens": 2779, "recorded_tokens": 4059, "whole_turns": 2, "partial_turns": 11, "omitted_turns": 0},
+      "submit": {"kept_tokens": 0, "recorded_tokens": 28, "omitted_turns": 4},
+      "mean_target_minus_behavior_nats": -0.0013813618889062897
+    },
+    "endpoint_round_2": {
+      "scored_tokens": 3053, "recorded_tokens": 4889,
+      "edit": {"kept_tokens": 2779, "recorded_tokens": 4524, "whole_turns": 2, "partial_turns": 11, "omitted_turns": 1},
+      "submit": {"kept_tokens": 0, "recorded_tokens": 21, "omitted_turns": 3},
+      "mean_target_minus_behavior_nats": -0.39876173428196
+    }
+  },
+  "training_artifacts": {
+    "sft-s37": {
+      "manifest_sha256": "89f9338c55c8c26ca8a61da620de19bdd6125dbc773e1f5fa3547025213f4efc",
+      "adapter_sha256": {"adapter_config.json": "59a9c7803db60f5137dad9f65190a59296adab15fd13e8dbfc84fd933f561260", "adapter_model.safetensors": "6f03b27e41e7547ffbbb661ca8bc556ce38cffd43725da5b4b0f6f032aa9d8f8"},
+      "target_tokens": 87160, "peak_allocated_bytes": 3025474560
+    },
+    "endpoint-r1": {
+      "manifest_sha256": "3544ad584b5a99bdf4380068a6dd821c895dcce2120df63ff1180632037ab877",
+      "adapter_sha256": {"adapter_config.json": "d4d0b19b7f5f283e0c44290118b5fefaa0fd3ab5603dd639421e1f2c5f6a9d70", "adapter_model.safetensors": "362e076a429ca3de5a790a8e441abeda7e2ba84b473c0ece79a674d12297fc73"},
+      "cached_opd_sha256": "90347f0ebe390dfc719b40bde116df64754a76ce0643d7640010d78bf42123c2",
+      "score_passes": 84, "peak_allocated_bytes": 6937639936
+    },
+    "endpoint-r2": {
+      "manifest_sha256": "2acd6cf41f8aee2573fecd02aa6ca331e410e45b7c6839ba70984aa4aed77704",
+      "adapter_sha256": {"adapter_config.json": "8a28e805359ee3a97ce143d01389a5b5cc8c5504b91597b3024dc707b33ac444", "adapter_model.safetensors": "589b9d3b09a8daa1eb90db1d38c988f4408a56e3d83f4911f24fec50fa56e024"},
+      "cached_opd_sha256": "fc3182678d525dc989ff478eddea7a259f187ac70dbb79d35ea1f8c6a7b306b6",
+      "score_passes": 116, "peak_allocated_bytes": 7460608000
+    },
+    "shift-r1": {
+      "manifest_sha256": "b772a02ac45f6879863237bd6ecfd958cc899496b335a6934b2175ca0fb807a2",
+      "adapter_sha256": {"adapter_config.json": "ee61ba43d572b65e5f03978c3acd864be4d797360b31420aad0d56219454dac6", "adapter_model.safetensors": "a0267492e6675bc7968864606be53e4777decbe803ef0062d50b49c6d65eaa14"},
+      "cached_opd_sha256": "ccb5d26e1d96ce2ba69f31d16a64bd176e5f35f7fad1b9ae5bb9aece29839859",
+      "score_passes": 168, "peak_allocated_bytes": 7066483712
+    },
+    "shift-r2": {
+      "manifest_sha256": "278381bd234bb5760412770953035464bb9d7337ec569dea5368144cdbfeaa40",
+      "adapter_sha256": {"adapter_config.json": "2035fb12696057524d74900f7ed481d4309b6b6433938b367bef66743a3df990", "adapter_model.safetensors": "ce89b356c2b1e0cf86d9c4736f0f6fd76dc1b32e4b28cb52fdd3cd98e48acd6e"},
+      "cached_opd_sha256": "806e8789d77a9e42fe1c400712bb5546440f423862bbd693eee32ed108d9edbf",
+      "score_passes": 232, "peak_allocated_bytes": 7589451776
+    }
+  },
+  "evidence_sha256": {
+    "runs/stage2-core-v2/paired-with-base.json": "57f6b2391799e00d2f0f78038a363ef6672f6dd606f400cf78cdfa035ad973c6",
+    "runs/stage2-core-v2/artifact-verification.json": "e153f2c4240fc3d66c3bf7b6cf60e1dd61bccfde964375552bbf6d87089c1932",
+    "runs/stage2-core-v2/cache-exposure-audit.json": "132dd3dcd51cf785cb0c30384ee6db462768a1a60cfd9d654f72618877cf8d35",
+    "runs/stage2-core-v2/references/manifest.json": "2037d9a4108660dbdd77a129455e7f8e136e09ef51e1ae33eb34411cfe592f29",
+    "runs/stage2-core-v2/shared-r1-rollout/manifest.json": "b42a625619a90debb2352c4d63b44f44a394320fc42b3d65145a7725d35c7e61",
+    "runs/stage2-core-v2/endpoint-r2-rollout/manifest.json": "c10463ec0bfe58396030d27a59a4ce38ee74a30df97d4197e9060585e9f17c4b",
+    "runs/stage2-core-v2/shift-r2-rollout/manifest.json": "8bab45c8a858a2093c452f5ba450cc6476cff2069898830d202004e20d88ccad"
+  },
+  "corpus_replay": {
+    "corpus": "SWE-smith whole-action transcript smoke",
+    "scope": "Ten preselected traces reproduced the checked diagnostic outputs and reached transcript-equivalent final trees. All listed tests passed after replay or on the graded equivalent tree. Totals count test executions across issues. The smoke establishes replay and grading for these cases. Corpus-wide validity, model-generated repair and training benefit remain untested here.",
+    "issue_columns": ["issue_id_suffix", "actions", "buggy_baseline_failures", "gold_passes", "replay_passes"],
+    "TinyDB": {
+      "instance_prefix": "msiemens__tinydb.10644a0e.lm_rewrite__",
+      "issues": [["6s8pi0l7", 22, 2, 204, 204], ["avoumrgh", 19, 1, 204, 204], ["cjiqoity", 16, 3, 204, 204], ["eu4jtf9q", 20, 2, 204, 204], ["o0uce7v7", 18, 1, 204, 204]],
+      "replay_tests_passed": 1020
+    },
+    "PrettyTable": {
+      "instance_prefix": "prettytable__prettytable.ca90b055.lm_rewrite__",
+      "issues": [["8xvwy913", 16, 1, 199, 199], ["r791b725", 27, 1, 199, 199], ["yapr3key", 20, 1, 199, 199]],
+      "replay_tests_passed": 597,
+      "setup": "Final receipts used the pinned generated version file in every grade phase."
+    },
+    "Voluptuous": {
+      "instance_prefix": "alecthomas__voluptuous.a7a55f83.lm_rewrite__",
+      "issues": [["7it2gtuy", 19, 1, 144, 144], ["krjmw6ut", 16, 1, 144, 144]],
+      "replay_tests_passed": 288
+    },
+    "patch_metadata": "All ten published task patch fields differed byte-for-byte from the submitted transcript patches. In TinyDB 6s8pi0l7 the separate candidate patch also failed verification, while the transcript-equivalent tree passed. Replays included duplicate submit snapshots and used the final transcript tree. Published patch and resolved metadata alone are insufficient to establish trajectory equivalence.",
+    "receipt_sha256": {
+      "runs/lineage/smoke-tinydb-v1/action-replay.jsonl": "a9feb744c98331dedfc138ab3c2b16424defe4e4fd33f6cf3e2c132ba940c11f",
+      "runs/lineage/smoke-tinydb-v1/transcript.log": "7ff5e27b27c9c7cf9a29f655477731253710bd4b30740aee3c7ea7fd6cdf529b",
+      "runs/lineage/smoke-tinydb-v2/avoumrgh/replay.log": "e14e70dd69582d89f52f7da451941ab75b2bfefa0d8422985dc04fdf097d3e7d",
+      "runs/lineage/smoke-tinydb-v2/cjiqoity/replay.log": "6567f5c4377aebc3cea3d6123e650e6782af10a58bb6735f2310f230fde04a1a",
+      "runs/lineage/smoke-tinydb-v2/eu4jtf9q/replay.log": "8105effc3198018bb7fd51212b1e6bb6ca25248f7c5e5ae9264576c3c57918ae",
+      "runs/lineage/smoke-tinydb-v2/o0uce7v7/replay.log": "8faf0c9b5f832977e348fb518454b169258b87b40c13028c1b8ad8ba4a19774d",
+      "runs/lineage/smoke-smith-multi-v1/8xvwy913/replay.log": "c77f7c95eca565127ea99736d7a972ef5cf1ad28f071876ac7069a7b40d0dc5e",
+      "runs/lineage/smoke-smith-multi-v1/r791b725/replay.log": "d70d24802542c013b39631a77cbc376bdd550e174149bd4d6bd196d235a98903",
+      "runs/lineage/smoke-smith-multi-v1/yapr3key/replay.log": "c6baa5486a0e9945f12eb55f9101b3619713285976d55f29122210f9cfac7e73",
+      "runs/lineage/smoke-smith-multi-v1/7it2gtuy/replay.log": "4ae4188c89c998e448bcd549757d143a99a15771302b6ce29abe1536a30678f0",
+      "runs/lineage/smoke-smith-multi-v1/krjmw6ut/replay.log": "d86776111d41e464b402c8d6bd9ead0e7205ce5a6a281e8ad98e54bc7041f5ba"
+    }
+  },
+  "kinetic_token_parity": {
+    "version": "0.1.1",
+    "model": "lfm3-sft-q8.gguf",
+    "device_class": "cpu-x86_64-avx2",
+    "seed": 37,
+    "temperature": 1,
+    "scope": "One first-turn prompt matched the native trace on all 310 prompt IDs. Two same-settings Kinetic runs matched all 17 generated IDs, including stop ID 124900. An eight-token cap returned the same eight-token prefix with a length finish. Receipts contain no selected log probabilities. Generated-ID agreement was measured between Kinetic runs.",
+    "receipt_sha256": {
+      "runs/stage2-kinetic-parity-v1/summary.json": "c573339a16a730ebf634609619188c56ee26a9c6d5434df9ff44c512ff96f5fd",
+      "runs/stage2-kinetic-parity-v1/receipt-a.json": "9686a685edcbf0952fffad1e1e71216eb284e879f829bef455b3096f1aaa7d22",
+      "runs/stage2-kinetic-parity-v1/receipt-b.json": "9686a685edcbf0952fffad1e1e71216eb284e879f829bef455b3096f1aaa7d22",
+      "runs/stage2-kinetic-parity-v1/receipt-cap.json": "9fe080a47700c7a87b0e81f892a73c4083b1008532d75e18b6c55d8b80b5ac7f"
+    }
+  }
+}
