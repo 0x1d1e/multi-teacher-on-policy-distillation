@@ -55,6 +55,14 @@ class StrataBackendTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_parse_strata_logpos_exact_binding(self):
+        from mopd.strata_backend import parse_strata_logpos
+
+        tsv = "4\t101\t-0.25\t101\t-0.25\t1\t0\t-0.25\n5\t202\t-1.50\t99\t-0.40\t0\t0\t-1.50\n"
+        self.assertEqual(parse_strata_logpos(tsv, prompt_len=5, target_ids=[101, 202]), [-0.25, -1.50])
+        with self.assertRaises(ValueError):
+            parse_strata_logpos(tsv, prompt_len=5, target_ids=[101, 999])
+
 
 if __name__ == "__main__":
     unittest.main()

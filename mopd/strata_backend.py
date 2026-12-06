@@ -218,3 +218,127 @@ class StrataBackend:
             token_ids=[0] * max(0, comp_n),
             prompt_ids=[0] * max(0, prompt_n),
         )
+
+
+def parse_strata_logpos(raw_tsv: str, prompt_len: int, target_ids: list[int]) -> list[float]:
+    """Extract exact teacher-forced logprobs for target_ids from STRATA_LOGPOS TSV rows."""
+    expected_start = prompt_len - 1
+    expected_end = expected_start + len(target_ids)
+    matched: list[tuple[int, int, float]] = []
+    for line in raw_tsv.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+        pos = int(parts[0])
+        if expected_start <= pos < expected_end:
+            matched.append((pos, int(parts[1]), float(parts[2])))
+    matched.sort(key=lambda r: r[0])
+    if len(matched) != len(target_ids):
+        raise ValueError(f"expected {len(target_ids)} STRATA_LOGPOS rows in [{expected_start}, {expected_end}), got {len(matched)}")
+    got_ids = [r[1] for r in matched]
+    if got_ids != list(target_ids):
+        raise ValueError(f"STRATA_LOGPOS token ID mismatch: got {got_ids[:8]} != expected {list(target_ids)[:8]}")
+    return [r[2] for r in matched]
+
+
+class StrataLogprobScorer:
+    """Score exact teacher-forced action logprobs via resident `bin/strata --serve` + STRATA_LOGPOS."""
+
+    def __init__(
+        self,
+        config_path: str | Path,
+        *,
+        short_read: int = 1024,
+        startup_timeout: float = 180.0,
+    ) -> None:
+        self.config_path = Path(config_path).expanduser().resolve()
+        self.short_read = int(short_read)
+        self.startup_timeout = float(startup_timeout)
+        self._proc: subprocess.Popen | None = None
+        self._tmpdir: TemporaryDirectory | None = None
+        self._logpos_path: Path | None = None
+
+    def __enter__(self) -> StrataLogprobScorer:
+        cfg = json.loads(self.config_path.read_text())
+        self._tmpdir = TemporaryDirectory(prefix="mopd-strata-lp-")
+        self._logpos_path = Path(self._tmpdir.name) / "logpos.tsv"
+        self._logpos_path.touch()
+
+        env = os.environ.copy()
+        for k, v in (cfg.get("env") or {}).items():
+            env[k] = f"{v}:{env[k]}" if (k == "LD_LIBRARY_PATH" and env.get(k)) else str(v)
+        env["STRATA_LOGPOS"] = str(self._logpos_path)
+        env["STRATA_LOGPOS_TOPK"] = "0"
+
+        args = [str(cfg["exe"]), *(str(a) for a in cfg.get("args", [])), "--serve", "--short-read", str(self.short_read)]
+        self._proc = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=cfg.get("cwd") or str(self.config_path.parent),
+            env=env,
+        )
+        assert self._proc.stdout is not None
+        deadline = monotonic() + self.startup_timeout
+        while monotonic() < deadline:
+            line = self._proc.stdout.readline()
+            if not line:
+                err = self._proc.stderr.read() if self._proc.stderr else ""
+                self.close()
+                raise RuntimeError(f"strata --serve exited before READY:\n{err[-1000:]}")
+            if line.strip().startswith("READY"):
+                return self
+        self.close()
+        raise TimeoutError(f"strata --serve did not emit READY within {self.startup_timeout}s")
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._proc is not None:
+            with suppress(Exception):
+                self._proc.terminate()
+                self._proc.wait(timeout=5)
+            if self._proc.poll() is None:
+                with suppress(Exception):
+                    self._proc.kill()
+            self._proc = None
+        if self._tmpdir is not None:
+            with suppress(Exception):
+                self._tmpdir.cleanup()
+            self._tmpdir = None
+            self._logpos_path = None
+
+    def _send_gen(self, line: str) -> None:
+        assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+        self._proc.stdin.write(line + "\n")
+        self._proc.stdin.flush()
+        while True:
+            out = self._proc.stdout.readline()
+            if not out:
+                raise RuntimeError("strata --serve closed stdout unexpectedly")
+            s = out.strip()
+            if s.startswith("DONE"):
+                return
+            if s.startswith("ERR"):
+                raise RuntimeError(f"strata --serve error: {s}")
+
+    def score_action(self, prompt_ids: list[int], target_ids: list[int]) -> list[float]:
+        if not prompt_ids or not target_ids:
+            raise ValueError("prompt_ids and target_ids must be non-empty")
+        assert self._logpos_path is not None
+        if len(prompt_ids) > 1:
+            warm = ",".join(str(x) for x in prompt_ids[:-1])
+            self._send_gen(f"GEN 0 prefill=1 {warm}")
+        off = self._logpos_path.stat().st_size
+        full = ",".join(str(x) for x in (prompt_ids + target_ids))
+        self._send_gen(f"GEN 0 prefill=1 ckpt=0 {full}")
+        with open(self._logpos_path, "rb") as f:
+            f.seek(off)
+            raw = f.read().decode("utf-8", errors="replace")
+        return parse_strata_logpos(raw, len(prompt_ids), target_ids)
+
