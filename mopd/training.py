@@ -436,16 +436,18 @@ class ActionTrainer:
         *,
         temperature: float,
         group_baseline: bool = False,
+        token_level_loss: bool = False,
+        clip_low: float | None = None,
+        clip_high: float | None = None,
     ) -> StepMetrics:
         """Average reward-weighted action log probability sums across rollouts.
 
         Use fresh stochastic ModelBackend generations at the supplied positive
         temperature. Use `group_baseline=True` for independent rollouts from
-        the same task to subtract the other rollouts' mean reward. A singleton
-        uses a zero baseline. Replay rescoring uses the unclipped softmax at
-        the behavior temperature, without importance correction for stale
-        policies, greedy decoding, truncation filters or candidate selection.
-        Cached generation and teacher-forced scoring can differ numerically.
+        the same task to subtract the other rollouts' mean reward (unnormalized
+        LOO / Dr. GRPO). Set `token_level_loss=True` for DAPO token-level PG
+        normalization and `clip_low`/`clip_high` (e.g. 0.20 / 0.28) for DAPO
+        Clip-Higher asymmetric ratio clipping.
         """
         if self.student.constrain_actions:
             raise ValueError("Policy-gradient rollouts require full-softmax sampling with constrain_actions=False")
@@ -453,6 +455,11 @@ class ActionTrainer:
             raise ValueError("Policy-gradient rollouts require a finite, positive sampling temperature")
         if not rollouts or any(not rollout.actions or not math.isfinite(rollout.reward) for rollout in rollouts):
             raise ValueError("Each RL rollout must have recorded actions and a finite visible reward")
+        if (clip_low is None) != (clip_high is None):
+            raise ValueError("clip_low and clip_high must either both be set or both be None")
+        if clip_low is not None and clip_high is not None:
+            if not (math.isfinite(clip_low) and clip_low > 0 and math.isfinite(clip_high) and clip_high > 0):
+                raise ValueError("clip_low and clip_high must be finite positive floats")
         count = len(rollouts)
         rewards = [rollout.reward for rollout in rollouts]
         advantages = rewards
@@ -465,12 +472,47 @@ class ActionTrainer:
             for rollout, advantage in zip(rollouts, advantages, strict=True)
             for action in rollout.actions
         ]
+        normalizer = (
+            sum(len(action.target_ids) for action, _ in weighted_actions)
+            if token_level_loss
+            else count
+        )
+        reward_mean = math.fsum(rewards) / count
+
+        if clip_low is not None and clip_high is not None:
+            action_advs = [adv for _, adv in weighted_actions]
+            unit_actions = [(action, 1.0) for action, _ in weighted_actions]
+            device = self.student.device
+            with self.student.execution_lock:
+                behavior: list[torch.Tensor] = []
+                with torch.no_grad():
+                    for action, _ in unit_actions:
+                        self._validate_action(action)
+                        behavior.append(
+                            torch.cat([
+                                _selected_logps(self.student.action_logits(inputs, positions).float() / temperature, targets)
+                                for inputs, positions, targets in self._chunks(action, device)
+                            ])
+                        )
+
+                def dapo_chunk_loss(index: int, chunk: int, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+                    start = chunk * self.chunk_tokens
+                    span = slice(start, start + len(targets))
+                    current = _selected_logps(logits.float() / temperature, targets)
+                    old = behavior[index][span]
+                    adv = action_advs[index]
+                    log_ratio = (current - old).clamp(-OPD_MAX_LOG_RATIO, OPD_MAX_LOG_RATIO)
+                    ratio = log_ratio.exp()
+                    clipped = ratio.clamp(1.0 - clip_low, 1.0 + clip_high)
+                    return -torch.minimum(ratio * adv, clipped * adv).sum()
+
+                return self._update(unit_actions, normalizer, chunk_loss=dapo_chunk_loss, reward_mean=reward_mean)
 
         def tempered_ce(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
             return _cross_entropy(logits.float() / temperature, targets)
 
         with self.student.execution_lock:
-            return self._update(weighted_actions, count, tempered_ce, reward_mean=math.fsum(rewards) / count)
+            return self._update(weighted_actions, normalizer, tempered_ce, reward_mean=reward_mean)
 
     def _require_matched_teacher(self, teacher: ModelBackend) -> None:
         if teacher.trainable:

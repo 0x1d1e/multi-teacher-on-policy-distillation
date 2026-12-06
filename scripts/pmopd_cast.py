@@ -255,6 +255,19 @@ def _verify_adapter(adapter):
 
 
 def _score(args, evidence, options, source, adapter, episodes, counts):
+    strata_config = getattr(args, "strata_config", None)
+    if strata_config is not None:
+        from mopd.strata_backend import StrataLogprobScorer
+
+        with StrataLogprobScorer(strata_config, short_read=getattr(args, "strata_short_read", 1024)) as scorer:
+            for row in episodes:
+                for action in _accepted(row):
+                    logps = scorer.score_action(action["teacher_prompt_ids"], action["teacher_target_ids"])
+                    validate_logps(logps, len(action["teacher_target_ids"]))
+                    action["teacher_logps"] = logps
+                evidence.append(SCORES, row)
+        _verify_adapter(adapter)
+        return {"scores": _artifact(evidence, SCORES), "fit": counts, "scoring_backend": "strata_logpos"}
     teacher = _load_model(options, source, evidence)
     for row in episodes:
         for action in _accepted(row):
@@ -361,7 +374,19 @@ def _train(args, evidence, options, source, adapter, tokenizer, episodes, counts
 
 def _run(args, evidence):
     student = _snapshot(args.student_snapshot, STUDENT_REVISION)
-    teacher = _snapshot(args.teacher_snapshot, TEACHER_REVISION)
+    strata_config = getattr(args, "strata_config", None)
+    if strata_config is not None:
+        cfg_path = strata_config.resolve(strict=True)
+        teacher_path = args.teacher_snapshot.resolve(strict=True)
+        teacher = {
+            "id": str(teacher_path),
+            "revision": getattr(args, "teacher_revision", None) or "strata_local",
+            "local_files_only": True,
+            "strata_config": str(cfg_path),
+            "strata_config_sha256": _sha256(cfg_path),
+        }
+    else:
+        teacher = _snapshot(args.teacher_snapshot, TEACHER_REVISION)
     adapter = _adapter_identity(args.adapter)
     rows, seed, provenance = _rollouts(args, student, adapter)
     binding = {"rollouts": provenance, "student": student, "teacher": teacher, "starting_adapter_sha256": adapter["sha256"]}
@@ -369,7 +394,8 @@ def _run(args, evidence):
     evidence.update(binding=binding, protocol=PROTOCOL, starting_adapter=adapter,
                     trajectories=args.trajectories.resolve(), script_sha256=_sha256(Path(__file__)))
     student_tokens = _tokenizer_policy(student, "lfm3", student=True)
-    teacher_tokens = _tokenizer_policy(teacher, "qwen3_5")
+    teacher_model_type = getattr(args, "teacher_model_type", None) or "qwen3_5"
+    teacher_tokens = _tokenizer_policy(teacher, teacher_model_type)
     episodes = _prepare_rows(rows, student_tokens, teacher_tokens)
     counts = _counts(episodes)
     evidence.update(fit=counts)
@@ -393,6 +419,15 @@ def _parser():
         phase.add_argument("--teacher-snapshot", type=Path, required=True)
         phase.add_argument("--device", default="cuda:0")
         phase.add_argument("--chunk-tokens", type=_positive_int, default=32, help="maximum vocabulary rows per model forward")
+    for phase in (score, train):
+        phase.add_argument("--strata-config", type=Path, default=None,
+                           help="optional Strata config JSON to score teacher logprobs via STRATA_LOGPOS")
+        phase.add_argument("--teacher-model-type", default="qwen3_5",
+                           help="expected HuggingFace model_type for --teacher-snapshot (default: qwen3_5)")
+        phase.add_argument("--teacher-revision", default=None,
+                           help="optional revision label when scoring via --strata-config")
+    score.add_argument("--strata-short-read", type=_positive_int, default=1024,
+                       help="resident strata --serve --short-read window size")
     train.add_argument("--score-run", type=Path, required=True)
     train.add_argument("--score-manifest-sha256", required=True, help="manifest digest printed by score")
     train.add_argument("--learning-rate", type=_positive_float, required=True)

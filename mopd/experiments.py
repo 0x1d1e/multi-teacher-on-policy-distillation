@@ -333,6 +333,20 @@ def _parser():
                                  help="cost of consuming the full turn budget")
             command.add_argument("--loop-penalty", type=_nonnegative_float, default=0.05,
                                  help="one-time cost of repeating an exact action or terminating in a loop")
+            command.add_argument("--token-level-loss", action="store_true",
+                                 help="DAPO token-level PG normalization over total target tokens")
+            command.add_argument("--clip-low", type=_positive_float, default=None,
+                                 help="DAPO lower ratio clip epsilon (e.g. 0.20)")
+            command.add_argument("--clip-high", type=_positive_float, default=None,
+                                 help="DAPO upper ratio clip epsilon (Clip-Higher, e.g. 0.28)")
+            command.add_argument("--dynamic-sampling", action="store_true",
+                                 help="DAPO dynamic sampling: resample another task on zero-variance groups")
+            command.add_argument("--max-resample-tasks", type=_positive_int, default=8,
+                                 help="max tasks to probe per step under --dynamic-sampling")
+            command.add_argument("--greso-streak", type=int, default=0,
+                                 help="GRESO zero-variance streak threshold to stochastically skip tasks (0 disables)")
+            command.add_argument("--greso-keep-prob", type=float, default=0.15,
+                                 help="GRESO keep probability once a task hits --greso-streak")
 
     report = stages.add_parser("report", help="print summaries for completed runs")
     report.add_argument("run_dirs", type=Path, nargs="+")
@@ -665,6 +679,12 @@ def _validate_args(args):
             raise ValueError("rl requires a positive sampling temperature")
         if args.leave_one_out and args.group_size < 2:
             raise ValueError("--leave-one-out requires --group-size of at least 2")
+        if (getattr(args, "clip_low", None) is None) != (getattr(args, "clip_high", None) is None):
+            raise ValueError("--clip-low and --clip-high must be supplied together")
+        if getattr(args, "greso_streak", 0) < 0:
+            raise ValueError("--greso-streak must be non-negative")
+        if not (0.0 <= getattr(args, "greso_keep_prob", 0.15) <= 1.0):
+            raise ValueError("--greso-keep-prob must be in [0, 1]")
     if args.stage == "evaluate":
         if args.adapter and args.route:
             raise ValueError("choose either --adapter or --route")
@@ -1112,7 +1132,13 @@ def _rl_update(trainer, rollouts, args):
         return None, {**metadata, "skip_reason": "zero_advantages"}
     if any(not rollout.actions for rollout in rollouts):
         return None, {**metadata, "skip_reason": "group_includes_empty_rollout"}
-    return trainer.rl_step(rollouts, temperature=args.temperature, group_baseline=args.leave_one_out), metadata
+    rl_kwargs = {"temperature": args.temperature, "group_baseline": args.leave_one_out}
+    if getattr(args, "token_level_loss", False):
+        rl_kwargs["token_level_loss"] = True
+    if getattr(args, "clip_low", None) is not None and getattr(args, "clip_high", None) is not None:
+        rl_kwargs["clip_low"] = args.clip_low
+        rl_kwargs["clip_high"] = args.clip_high
+    return trainer.rl_step(rollouts, **rl_kwargs), metadata
 
 
 def _platonic_input(args):
@@ -1290,33 +1316,84 @@ def _training(args, evidence):
         cached_episodes, cache_stats = prepare_cache(args, evidence, trainer, rows, shift=shift,
                                                     behavior_source=cached_spec["behavior_source"])
     updates, auxiliary_updates = [], []
+    from .strategy import GresoStreakFilter
+
+    greso = (
+        GresoStreakFilter(
+            streak_threshold=getattr(args, "greso_streak", 0),
+            keep_prob=getattr(args, "greso_keep_prob", 0.15),
+            seed=args.seed,
+        )
+        if args.stage == "rl"
+        else None
+    )
+    rl_cursor = 0
     for index in range(args.steps):
         metadata = {}
         if live:
-            fixture = fixtures[index % len(fixtures)]
-            task, domain = fixture.to_task(), fixture.domain
-            group_size = args.group_size if args.stage == "rl" else 1
-            rollouts = []
-            for member in range(group_size):
-                seed = _episode_seed(args.seed, index * max(MAX_BRANCHES, group_size) + member)
-                row = _episode(backend, fixture, task, args, evidence, budget=_full_budget(args, seed),
-                               update=index, candidate=member)
-                steps = [dataclasses.asdict(step) for step in row["episode"].steps]
-                if args.stage == "rl":
-                    components = _reward_components(row, args)
-                    evidence.append("rewards", {"update": index, "candidate": member, "task_id": task.id,
-                                                "domain": domain, **components})
-                    rollouts.append(RewardedRollout(_training_action(ActionExample, steps), components["reward"]))
-            if args.stage == "rl":
-                metrics, metadata = _rl_update(trainer, rollouts, args)
-            elif cross:
-                metrics, metadata = _cross_update(trainer, backend, load_cross_teacher, steps, evidence,
-                                                  update=index, candidate=0, task_id=task.id, domain=domain)
+            if args.stage == "rl" and (getattr(args, "dynamic_sampling", False) or getattr(args, "greso_streak", 0) > 0):
+                max_probes = getattr(args, "max_resample_tasks", 8) if getattr(args, "dynamic_sampling", False) else 1
+                group_size = args.group_size
+                metrics, metadata = None, {}
+                probed = 0
+                greso_skipped = 0
+                for probe in range(max_probes):
+                    # Advance cursor past GRESO-filtered tasks (bounded by len(fixtures))
+                    for _ in range(len(fixtures)):
+                        cand = fixtures[rl_cursor % len(fixtures)]
+                        rl_cursor += 1
+                        if greso is not None and greso.should_skip(cand.id):
+                            greso_skipped += 1
+                            continue
+                        fixture = cand
+                        break
+                    else:
+                        fixture = fixtures[rl_cursor % len(fixtures)]
+                        rl_cursor += 1
+                    task, domain = fixture.to_task(), fixture.domain
+                    rollouts = []
+                    for member in range(group_size):
+                        seed = _episode_seed(args.seed, (index * max_probes + probe) * max(MAX_BRANCHES, group_size) + member)
+                        row = _episode(backend, fixture, task, args, evidence, budget=_full_budget(args, seed),
+                                       update=index, candidate=member)
+                        steps = [dataclasses.asdict(step) for step in row["episode"].steps]
+                        components = _reward_components(row, args)
+                        evidence.append("rewards", {"update": index, "candidate": member, "task_id": task.id,
+                                                    "domain": domain, **components})
+                        rollouts.append(RewardedRollout(_training_action(ActionExample, steps), components["reward"]))
+                    probed += 1
+                    metrics, metadata = _rl_update(trainer, rollouts, args)
+                    zero_var = bool(metadata.get("equal_rewards") or metadata.get("skip_reason") == "zero_advantages")
+                    if greso is not None:
+                        greso.record(task.id, zero_variance=zero_var)
+                    if metrics is not None:
+                        break
+                metadata = {**metadata, "dynamic_probes": probed, "greso_skipped": greso_skipped}
             else:
-                options = {"auxiliary": partial(auxiliary.backward, index, task.id, steps)} if auxiliary else {}
-                metrics, metadata = _distill_update(trainer, steps, domain, teachers, args, **options)
-                if "platonic" in metadata:
-                    auxiliary_updates.append(metadata["platonic"])
+                fixture = fixtures[index % len(fixtures)]
+                task, domain = fixture.to_task(), fixture.domain
+                group_size = args.group_size if args.stage == "rl" else 1
+                rollouts = []
+                for member in range(group_size):
+                    seed = _episode_seed(args.seed, index * max(MAX_BRANCHES, group_size) + member)
+                    row = _episode(backend, fixture, task, args, evidence, budget=_full_budget(args, seed),
+                                   update=index, candidate=member)
+                    steps = [dataclasses.asdict(step) for step in row["episode"].steps]
+                    if args.stage == "rl":
+                        components = _reward_components(row, args)
+                        evidence.append("rewards", {"update": index, "candidate": member, "task_id": task.id,
+                                                    "domain": domain, **components})
+                        rollouts.append(RewardedRollout(_training_action(ActionExample, steps), components["reward"]))
+                if args.stage == "rl":
+                    metrics, metadata = _rl_update(trainer, rollouts, args)
+                elif cross:
+                    metrics, metadata = _cross_update(trainer, backend, load_cross_teacher, steps, evidence,
+                                                      update=index, candidate=0, task_id=task.id, domain=domain)
+                else:
+                    options = {"auxiliary": partial(auxiliary.backward, index, task.id, steps)} if auxiliary else {}
+                    metrics, metadata = _distill_update(trainer, steps, domain, teachers, args, **options)
+                    if "platonic" in metadata:
+                        auxiliary_updates.append(metadata["platonic"])
             task_id = task.id
         elif external or hard_labels:
             row = rows[index % len(rows)]
