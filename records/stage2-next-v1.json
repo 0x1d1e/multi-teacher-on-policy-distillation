@@ -1,0 +1,71 @@
+{
+  "stage": "2",
+  "date": "2026-12-06",
+  "experiment": "Base-KL greedy adaptive k=2, 288-task mixed SFT with base-KL (0.1) + lr=5e-5, and 36-step v2 frontier RLOO RL",
+  "status": "new best dev scores: base-kl-s37 adaptive k=2 hit 16/48 private (15/20 coding); sft-mix-basekl-lr5e5 hit 13/48 private / 18/48 public pass@1; RLOO g=2 skipped 31/36 steps (null 11/48)",
+  "arms": {
+    "base-kl-s37-adaptive2": {
+      "manifest_sha256": "6eee45bd696f0c3b6423e8ac97db128dd2d5be2cbf86c94407acacd2b3ff82fc",
+      "results_sha256": "1e95a0ef73dd6a835cc5d020ded3ee1a21144672990f7b9c603c076e76379dcb",
+      "public_pass": 16,
+      "private_pass": 16,
+      "budget_exhausted_tasks": 9,
+      "wall_seconds": 1837.4,
+      "by_domain_private": {
+        "coding": 15,
+        "debugging": 1
+      },
+      "policy": "adaptive",
+      "k": 2,
+      "temperature": 0.0,
+      "paired_vs_sft_adaptive2": {
+        "gains": 6,
+        "losses": 4,
+        "exact_p": 0.75391
+      }
+    },
+    "sft-mix-basekl-lr5e5-dev": {
+      "manifest_sha256": "bb2bda0490d4a29d2eb4aa35bf76c83751a4bb130364f5bc1038d82269c468bd",
+      "results_sha256": "e1d99e887eebe007dbc49d199e53b4a3558f83c5c4162e1a1fe9e6d269bb23c8",
+      "public_pass": 18,
+      "private_pass": 13,
+      "budget_exhausted_tasks": 2,
+      "wall_seconds": 726.2,
+      "by_domain_private": {
+        "coding": 10,
+        "commands": 3
+      },
+      "policy": "pass@1",
+      "temperature": 0.0,
+      "base_kl_weight": 0.1,
+      "learning_rate": 5e-05,
+      "steps": 288,
+      "paired_vs_sft_anchor": {
+        "gains": 8,
+        "losses": 6,
+        "exact_p": 0.79053
+      }
+    },
+    "rl-v2-rloo-s37-dev": {
+      "manifest_sha256": "6c026d05055f744cdc73601a939f5bd4b0b5745809f22d95eaeda8b5cee1715d",
+      "results_sha256": "d02125e206f5dc88f5f08260cc38204e3ef494f58d0e81b40c93c380e3d57219",
+      "public_pass": 12,
+      "private_pass": 11,
+      "budget_exhausted_tasks": 0,
+      "wall_seconds": 682.2,
+      "by_domain_private": {
+        "coding": 7,
+        "commands": 4
+      },
+      "policy": "pass@1",
+      "temperature": 0.0,
+      "optimizer_steps": 5,
+      "skipped_steps": 31,
+      "paired_vs_sft_anchor": {
+        "gains": 0,
+        "losses": 0,
+        "exact_p": 1.0
+      }
+    }
+  }
+}

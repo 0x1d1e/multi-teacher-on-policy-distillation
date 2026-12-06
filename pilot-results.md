@@ -396,3 +396,13 @@ Follow-up runs tested (1) adding the redundant-`test` loop guard with `--retry-t
 | `sft-s37` guard + `retry_temp=0.2` | `adaptive` (`k=2`, `t=0/0.2`) | 14/48 | 12/48 | 8/20 | 0/16 | 4/12 |
 | `sft-mix-s37` (288 `v2+v1` refs) | `pass@1` (`t=0`) | 8/48 | 5/48 | 1/20 | 0/16 | 4/12 |
 | `sft-mix-s37` (288 `v2+v1` refs) | `adaptive` (`k=2`, `t=0/0.2`) | 9/48 | 6/48 | 2/20 | 0/16 | 4/12 |
+
+### Base-KL retention, low-LR mixed SFT, and v2 frontier RLOO (v2 dev)
+
+Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pass to **16/48** (33.33%, **15/20 coding**, 1/16 debugging, 0/12 commands; +6/−4 vs `sft-s37` adaptive2). Adding `--base-kl-weight 0.1` and lowering LR to `5e-5` on the 288-task `v2+v1` mix (`sft-mix-basekl-lr5e5`) recovered the mixed-SFT collapse from 5/48 to **13/48 private / 18/48 public** on `pass@1` (10/20 coding, 3/12 commands) — the highest `pass@1` score so far. A 36-step `g=2` RLOO run on `v2 train` skipped 31/36 zero-variance groups (5 optimizer steps) and tied the 11/48 anchor (+0/−0). [Stage 2 next record](records/stage2-next-v1.json)
+
+| Arm (48-task v2 dev, seed 37) | Policy | Public | Private | Coding | Debugging | Commands |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `base-kl-s37` greedy adaptive | `adaptive` (`k=2`, `t=0`) | 16/48 | **16/48** | 15/20 | 1/16 | 0/12 |
+| `sft-mix-basekl-lr5e5` (288 refs) | `pass@1` (`t=0`) | **18/48** | **13/48** | 10/20 | 0/16 | 3/12 |
+| `rl-v2-rloo-s37` (5/36 steps) | `pass@1` (`t=0`) | 12/48 | 11/48 | 7/20 | 0/16 | 4/12 |
