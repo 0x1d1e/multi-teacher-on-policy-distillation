@@ -375,3 +375,13 @@ bash runs/harbor-model-smoke.bash cpu 0 repro-terminal terminal-bench-2-1
 bash runs/harbor-model-smoke.bash cpu 0 repro-deepswe deepswe-github
 bash runs/harbor-model-smoke.bash cpu 0 repro-swe-verified swe-bench-verified
 ```
+
+## Stage 2 budget scaling and adaptive retry (48-task v2 dev)
+
+Testing the same `sft-s37` adapter on the 48-task v2 dev split (seed 37, temperature 0) separated raw turn budget from feedback-guided retries. Doubling the budget to 16 turns / 120 s produced the exact same 11/48 private pass set because all 18 turn-limit tasks looped on repeated failing `test` calls. Switching to `--policy adaptive --k 2` (2048 total tokens, 16 total turns, 90 s total) raised selected private pass from **11/48 to 14/48** (+3 gains, 0 losses, exact two-sided sign-flip p = 0.25; coding 7→9/20, debugging 0→1/16, commands 4→4/12). Every remaining `turn_limit` failure (7/7) still ended in 5–8 consecutive identical `test` actions without modifying any file. [Budget and adaptive record](records/stage2-budget-v1.json)
+
+| Arm (`sft-s37`, v2 dev, seed 37) | Policy | Public | Private | Budget exhausted | Wall seconds |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Anchor (8 turns, 45 s) | `pass@1` | 13/48 | 11/48 | 5 | 960.9 |
+| Extended budget (16 turns, 120 s) | `pass@1` | 13/48 | 11/48 | 0 | 1,096.5 |
+| Adaptive retry (k=2, 16 turns, 90 s) | `adaptive` | 15/48 | 14/48 | 9 | 1,902.2 |

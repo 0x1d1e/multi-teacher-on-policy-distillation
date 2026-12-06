@@ -244,6 +244,8 @@ def _parser():
     evaluate.add_argument("--route", type=_domain_path, action="append", help="DOMAIN=ADAPTER")
     evaluate.add_argument("--policy", choices=("pass@1", "fixed", "adaptive", "all"), required=True)
     evaluate.add_argument("--k", type=_positive_int, help="candidate cap for fixed and adaptive policies")
+    evaluate.add_argument("--retry-temperature", type=_nonnegative_float, default=argparse.SUPPRESS,
+                          help="optional sampling temperature for candidate index >= 1 in fixed/adaptive policies")
     evaluate.add_argument("--record-sampled-logps", action="store_true", default=argparse.SUPPRESS,
                           help="record exact sampled-token log probabilities for the pinned LFM3 rollout")
     evaluate.add_argument("--recover-snapshot", action="store_true",
@@ -496,7 +498,7 @@ def _public_feedback(row):
     return ""
 
 
-def _episode(backend, fixture, task, args, evidence, *, stream="candidates", feedback="", **context):
+def _episode(backend, fixture, task, args, evidence, *, stream="candidates", feedback="", temperature=None, **context):
     from .agent import run_episode
     from .data import SMOKE_FILE
     from .sandbox import SandboxError
@@ -506,8 +508,9 @@ def _episode(backend, fixture, task, args, evidence, *, stream="candidates", fee
     _cuda_peak(reset=True)
     started = monotonic()
     options = {"confirm_commands": True} if getattr(args, "platonic_cache", None) else {}
+    effective_temperature = args.temperature if temperature is None else temperature
     try:
-        episode = run_episode(measured, task, temperature=args.temperature, feedback=feedback,
+        episode = run_episode(measured, task, temperature=effective_temperature, feedback=feedback,
                               recover_snapshot=getattr(args, "recover_snapshot", False), **budget, **options)
     except BaseException as error:
         evidence.append(stream, {"task_id": task.id, "domain": task.domain, **context,
@@ -603,8 +606,10 @@ def _policy_candidates(backend, fixture, args, evidence, *, policy, k, seed):
             "max_seconds": remaining_seconds / slots,
         }
         feedback = _public_feedback(rows[-1]) if policy == "adaptive" and rows else ""
+        retry_temp = getattr(args, "retry_temperature", None)
+        attempt_temp = retry_temp if (index > 0 and retry_temp is not None) else args.temperature
         row = _episode(backend, fixture, task, args, evidence, feedback=feedback,
-                       budget=budget, policy=policy, candidate=index)
+                       temperature=attempt_temp, budget=budget, policy=policy, candidate=index)
         rows.append(row)
         remaining_tokens -= row["generated_tokens"]
         remaining_turns -= row["turns"]

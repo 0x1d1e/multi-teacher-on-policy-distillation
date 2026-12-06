@@ -241,6 +241,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(workspace.execute.call_count, 3)
         self.assertEqual(episode.candidate_files, {"file.txt": "answerxxx"})
 
+    def test_redundant_test_nudge_and_loop_detection_preserves_failure_feedback(self):
+        from mopd.agent import REDUNDANT_TEST_OBSERVATION, unsubmitted_feedback
+
+        test_action = {"action": "test"}
+        backend = ScriptedBackend([test_action, test_action, test_action, {"action": "submit"}])
+        task = Task("test-loop", "Fix and submit.", {"file.txt": "old"}, "python3 smoke_test.py")
+        with patch("mopd.agent.Sandbox") as sandbox:
+            workspace = sandbox.return_value.__enter__.return_value
+            workspace.execute.return_value = CommandResult(1, "AssertionError: expected 1", False)
+            episode = run_episode(backend, task, max_turns=6)
+
+        self.assertEqual(episode.termination, "loop_detected")
+        self.assertEqual(workspace.execute.call_count, 1)
+        self.assertEqual(len(episode.steps), 3)
+        self.assertEqual(episode.steps[1].observation, REDUNDANT_TEST_OBSERVATION)
+        self.assertEqual(episode.steps[2].observation, REDUNDANT_TEST_OBSERVATION)
+        fb = unsubmitted_feedback(episode)
+        self.assertIn("AssertionError: expected 1", fb)
+        self.assertNotIn(REDUNDANT_TEST_OBSERVATION, fb)
+
 
     def test_adaptive_retry_uses_latest_failed_tool_observation_from_unsubmitted_attempt(self):
         backend = DeadlineBackend([

@@ -1,0 +1,75 @@
+{
+  "stage": "2",
+  "date": "2026-12-06",
+  "experiment": "Stage 2 turn-budget scaling and feedback-guided adaptive retry on SFT anchor",
+  "status": "16-turn budget was null (11/48); adaptive k=2 feedback retry improved private dev pass to 14/48 (+3 gains, 0 losses, exact p=0.25)",
+  "protocol": {
+    "model": "LFM3-1.7B",
+    "revision": "f382538cba9c99c6706a608e91c567c7b530b751",
+    "quantization": "4bit",
+    "adapter": "runs/stage2-core-v2/sft-s37/adapter",
+    "catalog": "v2",
+    "split": "dev",
+    "tasks": 48,
+    "families": 12,
+    "seed": 37,
+    "temperature": 0.0
+  },
+  "arms": {
+    "sft-s37-dev-anchor": {
+      "policy": "pass@1",
+      "max_tokens": 1024,
+      "max_turns": 8,
+      "max_seconds": 45,
+      "manifest_sha256": "f84c642e80171b66c46e3ffda2df495af7da9a8fd4eecfa1dae0a1009efbc42b",
+      "results_sha256": "b0ae9a1e6d416077e51e125d8eaf385a87e226b61bbc6f63f1fdcdbb47a993f8",
+      "public_pass": 13,
+      "private_pass": 11,
+      "budget_exhausted_tasks": 5,
+      "wall_seconds": 960.9,
+      "by_domain_private": {"coding": 7, "debugging": 0, "commands": 4}
+    },
+    "sft-s37-t16": {
+      "policy": "pass@1",
+      "max_tokens": 4096,
+      "max_turns": 16,
+      "max_seconds": 120,
+      "manifest_sha256": "7c12856df7a7956b6540fc98a1d9c2cc481b14115c50d883a319b1294c9935ca",
+      "results_sha256": "a66b45989439a5f1a6f82bf19637a1d26183ab6487360fb7dc6cdd03acc2f118",
+      "public_pass": 13,
+      "private_pass": 11,
+      "budget_exhausted_tasks": 0,
+      "wall_seconds": 1096.5,
+      "notes": "Identical pass set to 8-turn anchor; all 18 turn-limit tasks repeated identical failing test calls under greedy decoding."
+    },
+    "sft-s37-adaptive2": {
+      "policy": "adaptive",
+      "k": 2,
+      "max_tokens": 2048,
+      "max_turns": 16,
+      "max_seconds": 90,
+      "candidates": 83,
+      "manifest_sha256": "430e963f193fd29482e123ddabb074885d40c120ba32d1f473aff09c632495a5",
+      "results_sha256": "181908a15b14457ac6c4947779b28cc3c27bd1f0703179deed910a54c7b7af4d",
+      "public_pass": 15,
+      "private_pass": 14,
+      "budget_exhausted_tasks": 9,
+      "wall_overrun_tasks": 4,
+      "wall_seconds": 1902.2,
+      "peak_vram_bytes": 2521283072,
+      "by_domain_private": {"coding": 9, "debugging": 1, "commands": 4},
+      "paired_vs_anchor": {
+        "gains": ["dev-first-match-04", "dev-roman-labels-02", "dev-roman-labels-03"],
+        "losses": [],
+        "delta_tasks": 3,
+        "exact_sign_flip_p": 0.25
+      },
+      "failure_diagnostics": {
+        "failing_tasks": 34,
+        "final_attempt_terminations": {"submitted": 23, "turn_limit": 7, "backend_timeout": 4},
+        "redundant_test_loop_tasks": 7,
+        "notes": "100% of remaining 7 turn_limit failures were 5-8 consecutive identical test calls with no intervening file edits."
+      }
+    }
+  }
+}

@@ -177,10 +177,18 @@ def run_adaptive(backend: Backend, task: Task, *, branches: int = 3, seed: int =
     return result
 
 
+REDUNDANT_TEST_OBSERVATION = (
+    "Action failed: no files changed since the previous test run. "
+    "Edit a file or run a command before running test again."
+)
+
+
 def unsubmitted_feedback(episode: Episode) -> str:
     """Diagnose an unsubmitted attempt from its visible tool observations."""
     for step in reversed(episode.steps):
         action = step.action["action"] if step.action is not None else None
+        if step.observation == REDUNDANT_TEST_OBSERVATION:
+            continue
         if not step.action_failed and not (
             action in {"test", "exec"}
             and re.fullmatch(r"exit code -?[1-9][0-9]*", step.observation.partition("\n")[0])
@@ -195,7 +203,7 @@ def unsubmitted_feedback(episode: Episode) -> str:
         "token_limit": "reached the token limit",
         "time_limit": "ran out of time",
         "backend_timeout": "ran out of time",
-        "loop_detected": "repeated the same read or list action",
+        "loop_detected": "repeated the same inspection or test action without progress",
     }.get(episode.termination, "ended")
     return f"The previous attempt {reason} without submitting. Prioritize the essential changes and call submit."
 
@@ -282,6 +290,8 @@ def _play(backend: Backend, task: Task, episode: Episode, workspace: Sandbox,
 
         parse_action = parse_native_action
     history: list[tuple[str, str]] = []
+    workspace_changed_since_test = True
+    redundant_tests = 0
     for turn in range(max_turns):
         messages = render_prompt(task, history, feedback=feedback)
         try:
@@ -309,7 +319,19 @@ def _play(backend: Backend, task: Task, episode: Episode, workspace: Sandbox,
 
         try:
             step.action = parse_action(step.raw_response)
-            step.observation = _act(task, episode, workspace, step, confirm_commands=confirm_commands)
+            name = step.action["action"]
+            if name == "test" and not workspace_changed_since_test and task.public_test.strip():
+                step.observation = REDUNDANT_TEST_OBSERVATION
+                step.action_failed = True
+                redundant_tests += 1
+            else:
+                step.observation = _act(task, episode, workspace, step, confirm_commands=confirm_commands)
+                if name == "test" and task.public_test.strip():
+                    workspace_changed_since_test = False
+                    redundant_tests = 0
+                elif name in {"write", "edit", "exec"}:
+                    workspace_changed_since_test = True
+                    redundant_tests = 0
         except SandboxTimeout as error:
             step.observation = str(error)
             step.action_failed = True
@@ -324,6 +346,9 @@ def _play(backend: Backend, task: Task, episode: Episode, workspace: Sandbox,
             return
         if remaining == 0:
             episode.termination = "token_limit"
+            return
+        if redundant_tests >= 2:
+            episode.termination = "loop_detected"
             return
         # Commands and mutations can make progress with identical output.
         if (
