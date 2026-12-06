@@ -1,0 +1,63 @@
+{
+  "experiment": "CPU GGUF quality and transfer probes",
+  "status": "exploratory; no capability gain established",
+  "date": "2026-12-06",
+  "models": {
+    "base": {"path": "runs/gguf-pilot/lfm3-base-q8.gguf", "quantization": "Q8_0"},
+    "sft": {"path": "runs/gguf-pilot/lfm3-sft-q8.gguf", "quantization": "Q8_0", "adapter": "runs/stage2-core-v2/sft-s37/adapter"}
+  },
+  "environment": {"device": "cpu-x86_64", "kinetic": "0.1.1", "cpu_affinity": [4, 5, 6, 7], "threads": 4, "network": "loopback only"},
+  "repobench": {
+    "scope": "12 fixed Python next-line completions from the pinned RepoBench v1.1 manifest: two repositories per category and token level, greedy decoding, newline stop, 16K context, 96-token completion cap.",
+    "results": {
+      "base": {"trials": 12, "exact_matches": 3, "edit_similarity": 54.33333, "codebleu": 0.34941506801734734},
+      "sft": {"trials": 12, "exact_matches": 3, "edit_similarity": 53.16667, "codebleu": 0.29955169304175716}
+    },
+    "paired": {"sft_only": 0, "base_only": 0, "greedy_text_divergences": 3},
+    "observation": "All exact matches came from cross_file_random/8k and in_file/2k. Both models missed all cross_file_first cases and nearly all 8k cases. Divergent greedy text did not change the scored exact-match set.",
+    "artifacts": {
+      "runner_sha256": "dff72444dc885ed8e7d9f4551ac639db9de99ff8422eb8423f4b0445693f8ab1",
+      "plan_sha256": "4fd38334b95839a22b7a81865b04530f196ae737f723a26681f496f659d6edd1",
+      "report_sha256": "b14b8a83d420227add60e19efead7ce37559efbebac95742aa5c77517667a6bd",
+      "report": "runs/benchmarks/repobench-kinetic-smoke-v1/report.json"
+    }
+  },
+  "bfcl": {
+    "scope": "16 fixed BFCL v4 single-turn cases, four each from simple_python, multiple, parallel and parallel_multiple. Greedy structured tool calls, 192-token cap, upstream AST checker, upstream schema conversion, upstream test data at gorilla 6ea57973c7a6097fd7c5915698c54c17c5b1b6c8.",
+    "results": {
+      "base": {"trials": 16, "correct": 15, "failures": {"no_structured_tool_call": 1}},
+      "sft": {"trials": 16, "correct": 15, "failures": {"no_structured_tool_call": 1}}
+    },
+    "paired": {"base_only": [], "sft_only": [], "identical_greedy_calls": 15},
+    "observation": "Both models answered the same 15 cases correctly and returned prose instead of a tool call on multiple_111. Oracle answers pass the same grader. This fixed sample is too small and too easy for a leaderboard comparison.",
+    "artifacts": {
+      "runner_sha256": "8cd7d7297411fa6df66fc58c4931c67a4a31ed12c8b3cc6cfb55dd00b9116025",
+      "plan_sha256": "c3b2491cd162de578150292bff9f96353f8e0591842ee3a3ccc9f9973df7afe9",
+      "report_sha256": "b8aaf94bda10479fd527c1d1b29b063373d39cdf803928e65594ed8f105810f1",
+      "report": "runs/benchmarks/bfcl-kinetic-smoke-v1/report.json"
+    }
+  },
+  "open_swe_traces": {
+    "source": {"dataset": "nvidia/Open-SWE-Traces", "revision": "4fa4c2ae9afc6b397bc50391d43450c79993c138", "rows": 2500, "resolved": 972, "joined_to_task_metadata": 972, "screened_python_candidates": 325},
+    "screening": "The pinned task parquet joined every resolved trace. Screening used the audit rules against the pinned public evaluation metadata, removed repository or patch overlap, prompt near-duplicates, security-indicator text and traces without tool calls. Candidate traces are 325 Python rows.",
+    "verified": {
+      "scope": "Two repositories: pythainlp__pythainlp-399 and peopledoc__workalendar-493.",
+      "protocol": "Each trajectory was replayed from the upstream base commit in its per-task image with networking disabled. The buggy baseline had to fail every FAIL_TO_PASS test, while the reference patch, the recorded model patch and the replayed transcript patch each had to pass every FAIL_TO_PASS and PASS_TO_PASS test. Replay commands ran in the pinned workdir; /testbed was a symlink to that worktree. The recorded patch was compared to the tracked Git diff after execution.",
+      "results": {"pythainlp__pythainlp-399": {"turns": 14, "verified": true}, "peopledoc__workalendar-493": {"turns": 17, "verified": true}},
+      "observation": "All recorded commands exited zero. The submitted patch matched a tracked-worktree diff. Verification establishes trace and grader compatibility for these two tasks only; it does not show that the traces improve a model.",
+      "artifacts": {
+        "join_plan": "runs/lineage/open-swe-traces-v2-smoke/join-plan.json",
+        "harness_sha256": {"verifier": "f15e478a34c2fe81d5fcc14ccab2649cdbed03d0f1ac03535376adcb1fe89edc", "upstream_evaluator": "1dc1a29bcc0da8f4da7c5f43001b2896cfc7f38ad85b54f50b1c71b88a0cd47b"},
+        "summary_sha256": "ae8603e54ee53864ff7a78698f3a81a502205f23ef0dadc1456b62c5a138c3a1",
+        "join_plan_sha256": "29f1a208230bcdbd6eef4f8f04310f2c4194c6c7abfa3a996271b04219f56f58",
+        "summary": "runs/lineage/open-swe-traces-v2-smoke/verified-v1/summary.json"
+      }
+    }
+  },
+  "gaps": [
+    "RepoBench sample is small and covers only next-line completion.",
+    "BFCL sample omits multi-turn, live and non-Python categories.",
+    "Open-SWE verification covers two Python repositories; image availability and replay behavior across the other 323 candidates are unverified.",
+    "Neither smoke test shows measurable capability transfer. Durable gains require larger fixed suites and trained-checkpoint comparisons."
+  ]
+}
