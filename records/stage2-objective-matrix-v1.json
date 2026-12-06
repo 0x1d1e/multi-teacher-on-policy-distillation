@@ -1,0 +1,109 @@
+{
+  "stage": "2",
+  "date": "2026-12-06",
+  "experiment": "Whole-action objective matrix, retention, grammar, recovery, and recurrence arms",
+  "status": "no arm improved private dev pass beyond noise",
+  "protocol": {
+    "model": "LFM3-1.7B",
+    "revision": "f382538cba9c99c6706a608e91c567c7b530b751",
+    "quantization": "4bit",
+    "catalog": "v2",
+    "dev": {"tasks": 48, "families": 12, "seed": 37, "policy": "pass@1", "temperature": 0, "max_tokens": 1024, "max_turns": 8, "max_seconds": 45, "grader_seconds": 30},
+    "action_protocol": "JSON parser, native XML tools disabled, thinking disabled. Grammar arm adds action-grammar constraint; recovery arm re-samples failed turns from saved snapshots. Private grading used the selected submission.",
+    "whole_action_training": {"initial_adapter": "sft-s37", "rollouts": "shared SFT whole-action rollouts", "optimizer_steps": 12, "learning_rate": 0.00002, "chunk_tokens": 96, "target_tokens": 5872, "prompt_tokens": 42487, "teachers": {"coding": "runs/lfm3-specialist-coding-v1/adapter", "debugging": "runs/lfm3-specialist-debugging-v1/adapter"}, "teacher_routing": "domain"}
+  },
+  "arms": {
+    "base-dev": {
+      "manifest_sha256": "0e92f78953176e3d81f6c7ce27a5042b7d10e7d376314bc947f98f18c7bbdea9",
+      "results_sha256": "371506545e84aaf6e6792e253c99719e16382db5b4fdc8e29ed03128b78a8d88",
+      "public_pass": 0, "private_pass": 0, "budget_exhausted_tasks": 0, "wall_seconds": 404.9
+    },
+    "sft-s37-dev": {
+      "manifest_sha256": "f84c642e80171b66c46e3ffda2df495af7da9a8fd4eecfa1dae0a1009efbc42b",
+      "results_sha256": "b0ae9a1e6d416077e51e125d8eaf385a87e226b61bbc6f63f1fdcdbb47a993f8",
+      "public_pass": 13, "private_pass": 11, "budget_exhausted_tasks": 5, "wall_seconds": 960.9
+    },
+    "base-kl-dev": {
+      "manifest_sha256": "12698bde2032b9eaa3ef9fd28ea015848708bc5d83192cf9d44e1426641b58d2",
+      "results_sha256": "4b1d43c9ae48948b8651a7d3713bcd40b8a217f7a0cedc7559403046d6c1e4ea",
+      "public_pass": 12, "private_pass": 12, "budget_exhausted_tasks": 7, "wall_seconds": 1083.4,
+      "by_domain": {"coding": 12, "debugging": 0, "commands": 0}
+    },
+    "native-base-dev": {
+      "manifest_sha256": "a5de6be4e43e166f880f63aeaef114bee28e2cf21f9d2552974a79948d7b5ca6",
+      "results_sha256": "cd58ea3080cedda83acdab8f00b5a60b92bd3d940290a02b1f05b3e0c477f7a7",
+      "public_pass": 0, "private_pass": 0, "budget_exhausted_tasks": 0, "wall_seconds": 794.3
+    },
+    "native-base-kl-dev": {
+      "manifest_sha256": "f30622cf7519c2cbded4592a65487b0d7efb745dd79e8b8bfcfb76b46650ada0",
+      "results_sha256": "61292c6d687dbb36e4bf8af708bcc257ec72129d371c9148a112d1f3d5734435",
+      "public_pass": 0, "private_pass": 0, "budget_exhausted_tasks": 0, "wall_seconds": 1336.0
+    },
+    "reverse-dev": {
+      "manifest_sha256": "96a81c396e34ebc15f71b11be0136765a99cd4db0334ac7dca4d58fa5541d2b2",
+      "results_sha256": "92191775a96289c85f8bde98b9ad54686a8bc6da92b2b11545a697a03b9b5c65",
+      "public_pass": 14, "private_pass": 11, "budget_exhausted_tasks": 2, "wall_seconds": 825.3
+    },
+    "endpoint-dev": {
+      "manifest_sha256": "749f34fd406154c680f0095ed98de4e9d1a28c5e37b5083a2096e69f10577548",
+      "results_sha256": "4b349572ae9efb5948601185da4c295e6cc1cf745b3fe3e68ea738a68067a0ee",
+      "public_pass": 13, "private_pass": 11, "budget_exhausted_tasks": 2, "wall_seconds": 754.5
+    },
+    "shift-dev": {
+      "manifest_sha256": "8b7f98026e84ef49665e9815d7392f3b51e8ac6caa60a0ca65946debc82e8913",
+      "results_sha256": "a31371151c4ea7df9fcb32711b4873e03b72acd30d5368acd3dd170ed58a7f7b",
+      "public_pass": 13, "private_pass": 10, "budget_exhausted_tasks": 12, "wall_seconds": 1238.9
+    },
+    "grammar-dev": {
+      "manifest_sha256": "8b67e7d90cfcb6cd04f6f2fda9789e4df5b7f0afd77e7a86291b4e025fbdd647",
+      "results_sha256": "30bff10d2f30958b65d2fa8d586f804ebca60ec0242af12826ec24fff66023ff",
+      "public_pass": 15, "private_pass": 11, "budget_exhausted_tasks": 13, "wall_seconds": 1433.5
+    },
+    "recover-dev": {
+      "manifest_sha256": "8501cdd7dca8727d426cea8aa2a54da77fe250702d53edee92ffd986a05c1004",
+      "results_sha256": "8d328154369976742871e1d65536cc31c0ce30fdd25accd12b490bac1f0d2c92",
+      "public_pass": 13, "private_pass": 11, "budget_exhausted_tasks": 5, "wall_seconds": 948.0
+    }
+  },
+  "paired_private_pass": {
+    "pairs_per_contrast": 48,
+    "inference": "Family-clustered 95% percentile bootstrap with 10000 draws and an exact two-sided family sign-flip test. Single dev evaluation seed and no holdout evaluation. Zero-width intervals for arms with identical private outcomes are observed outcomes, not evidence of no effect.",
+    "base_kl_minus_sft": {"gains": 6, "losses": 5, "ties": 37, "delta": 0.0208, "bootstrap_95_ci": [-0.2292, 0.2708], "sign_flip_p": 1.0, "family_net_gains": {"feature-flag": -4, "spiral-grid": 4, "delimiters": -1, "roman-labels": 2}},
+    "reverse_minus_sft": {"gains": 0, "losses": 0, "ties": 48, "delta": 0, "bootstrap_95_ci": [0, 0], "sign_flip_p": 1.0, "family_net_gains": {}},
+    "endpoint_minus_sft": {"gains": 0, "losses": 0, "ties": 48, "delta": 0, "bootstrap_95_ci": [0, 0], "sign_flip_p": 1.0, "family_net_gains": {}},
+    "shift_minus_sft": {"gains": 0, "losses": 1, "ties": 47, "delta": -0.0208, "bootstrap_95_ci": [-0.0625, 0], "sign_flip_p": 1.0, "family_net_gains": {"delimiters": -1}},
+    "grammar_minus_sft": {"gains": 0, "losses": 0, "ties": 48, "delta": 0, "bootstrap_95_ci": [0, 0], "sign_flip_p": 1.0, "family_net_gains": {}},
+    "recover_minus_sft": {"gains": 0, "losses": 0, "ties": 48, "delta": 0, "bootstrap_95_ci": [0, 0], "sign_flip_p": 1.0, "family_net_gains": {}}
+  },
+  "domain_specialists": {
+    "scope": "Each specialist adapter evaluated on its own domain only, compared with the shared SFT adapter on the same task IDs. Small domain subsets; no inference test.",
+    "debugging": {"adapter": "runs/lfm3-specialist-debugging-v1/adapter", "manifest_sha256": "f8a6bac02a6deadce84ef82a3075236438874180aae37bf08e2fad9f7f68c43c", "results_sha256": "a3791bb09fd4accce90ed251a5efc25d36587b280f02787342a54697324f6c4e", "tasks": 16, "public_pass": 2, "private_pass": 2, "sft_private_pass": 0, "budget_exhausted_tasks": 0, "wall_seconds": 191.4},
+    "coding": {"adapter": "runs/lfm3-specialist-coding-v1/adapter", "manifest_sha256": "ab83d7347ff1dfbf4f247da96e74841bfc0d3f8da811553b526d33f36f77b6b8", "results_sha256": "bc1677f89ea558b28a62f010726045f016dc6f635c63f95b54ddcd90c666b8ce", "tasks": 20, "public_pass": 8, "private_pass": 4, "sft_private_pass": 7, "budget_exhausted_tasks": 1, "wall_seconds": 424.3}
+  },
+  "recurrence_matched_retry": {
+    "manifest_sha256": {"calibration": "2d89234901237ae1bb3dd9d822ce7f65222481b74e8cbac2427bfebe0441941c", "dev": "ea54471a1150ff922580f3646e85a749f58046aea7274f8304ef52a320e9c5a0"},
+    "cohorts": {"calibration": {"pairs": 4, "retry_pairs": 3, "compute_matched": false, "retry_generation_relative_gap": 0.0833}, "dev": {"pairs": 32, "retry_pairs": 24, "compute_matched": false, "retry_generation_relative_gap": 0.2223}},
+    "retry_tokens": {"calibration": {"native": 371, "bridge": 306}, "dev": {"native": 3173, "bridge": 3495}},
+    "private_gains": 0, "private_losses": 0,
+    "status": "inconclusive under the matched-compute gate",
+    "observation": "Native and recurrent-bridge retries flipped no private outcome on 32 tasks. Retry generation was not matched within 5% in either cohort, and the direction of the imbalance differed between calibration and dev, so no single retry cap was bound. The wrapper's exit marker is absent, but both cohort manifests are complete."
+  },
+  "training_artifacts": {
+    "base-kl-s37": {
+      "manifest_sha256": "5664f19e6fc3f34f2eefe898e97422eb021940449c92cdef80dd941427974d88",
+      "adapter_sha256": {"adapter_config.json": "3c65e8b4ae75a24572892bbb28df29a413103d9d4044d997173031380de4e10e", "adapter_model.safetensors": "c3346301afa8014db40454b43007bbd44b649d863b916baad23a5bdd48dbb021"},
+      "base_kl_weight": 0.1, "optimizer_steps": 240, "learning_rate": 0.00015, "target_tokens": 87160, "prompt_tokens": 654519, "training_seconds": 800.1, "peak_allocated_bytes": 3141080576
+    },
+    "reverse": {"adapter_sha256": {"adapter_config.json": "6c2cd67362d4125216e785737b5fd5cebd9f1ea51dc5a2673e89acf5c65ce0fb", "adapter_model.safetensors": "bd21098ba48c901d5971cb506dfa4ac7dd4492efcba5b1c5af811d6a9eda6760"}, "training_seconds": 47.2, "peak_allocated_bytes": 3471211008},
+    "endpoint": {"adapter_sha256": {"adapter_config.json": "ce099befb686cdb46c965e62513a30bf0c7f370954d0b98ac8b0f3c623e81b16", "adapter_model.safetensors": "f2c424890d827717da028893dd6a9d94e2dcb0c0d9121d5fa6991234802ab7a7"}, "training_seconds": 22.4, "peak_allocated_bytes": 13171184128},
+    "shift": {"adapter_sha256": {"adapter_config.json": "a4eaf7e3aa6dd5aec40760b8a595bfbd0890e52e60076c22f7e6b34f1239e9f3", "adapter_model.safetensors": "9b0dcc6d86b6e948671667c458af4f5a6b934397e67c0fd1a53b6fd35f4c427a"}, "training_seconds": 22.5, "peak_allocated_bytes": 13300027904}
+  },
+  "gates": {
+    "any_arm_beats_sft_private_dev": false,
+    "retention_preserves_command_capability": false,
+    "grammar_improves_private_pass": false,
+    "recovery_improves_private_pass": false,
+    "recurrence_compute_matched": false,
+    "conclusion": "At 12 whole-action OPD steps and 240 SFT steps, no distillation objective, decoding constraint, or recovery policy beat the shared SFT anchor on private dev pass. The retention arm's +1 net task is a coding-for-commands trade (spiral-grid +4, feature-flag -4) with an exact family sign-flip p of 1.0, not a gain."
+  }
+}

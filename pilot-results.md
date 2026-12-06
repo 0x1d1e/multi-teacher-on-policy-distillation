@@ -265,6 +265,26 @@ With the larger budget, `qwen3.5-9b` and `qwen4-35b-a3b` moved from zero passes 
 
 The full SWE-bench Verified, DeepSWE, and Terminal-Bench evaluations and the locked 24-task local test remain pending. [Locked-test harness](runs/lfm3-locked-pilot.bash)
 
+## Stage 2 objective matrix
+
+On 2026-12-06, five whole-action cached-OPD arms, a 240-step retention SFT, a grammar-constrained decode, and a snapshot-recovery decode were evaluated on the same 48 v2 dev tasks with seed 37, greedy decoding, 1,024 generated tokens, 8 turns, and a 45-second cap. Every arm started from the shared SFT adapter; whole-action arms used 12 optimizer steps on the same 12-task rollout cache. Private pass counts the selected candidate; public counts its visible grade. [Record](records/stage2-objective-matrix-v1.json)
+
+| Arm | Private pass | Public pass | Budget exhaustions |
+| --- | ---: | ---: | ---: |
+| Shared SFT | 11/48 | 13/48 | 5 |
+| Reverse KL | 11/48 | 14/48 | 2 |
+| Cached endpoint OPD | 11/48 | 13/48 | 2 |
+| Teacher-relative shift | 10/48 | 13/48 | 12 |
+| SFT plus base KL 0.1, 240 steps | 12/48 | 12/48 | 7 |
+| SFT, action grammar | 11/48 | 15/48 | 13 |
+| SFT, snapshot recovery | 11/48 | 13/48 | 5 |
+| Base, native XML tools | 0/48 | 0/48 | 0 |
+| Base KL adapter, native XML tools | 0/48 | 0/48 | 0 |
+
+No arm improved private pass beyond one task. The retention arm gained six tasks and lost five (exact family sign-flip p = 1.0); its coding pass rose from 7/20 to 12/20 while commands fell from 4/12 to 0/12, a capability trade rather than a gain. Reverse and endpoint arms reproduced the SFT private set exactly, grammar added two public passes without a private flip, and shift lost one private task while exhausting budgets on 12 tasks. On domain subsets, the debugging specialist passed 2/16 versus 0/16 for SFT, and the coding specialist passed 4/20 versus 7/20.
+
+A matched retry comparison also failed its compute gate. Native and recurrent-bridge retries flipped no private outcome on 32 tasks, but bridge retry generated 3,495 tokens versus 3,173 for native on dev and 306 versus 371 on calibration, so no single retry cap matched both cohorts. The recurrence line has no behavioral gain to report and its compute-matched test remains open. [Recurrence dev](runs/recurrence-matched-retry-v1/run-v1/dev/manifest.json) · [Calibration](runs/recurrence-matched-retry-v1/run-v1/calibration/manifest.json)
+
 ## Reproduce the pilot
 
 From the repository root, use the [setup and checkpoint pins](README.md), a pinned local sandbox image, and fresh output directories. The manifest arguments and source hashes identify each observed invocation. The commands below rerun shared SFT and the two evaluation settings with the current checkout. The harness scripts preserve the flags for routed specialists, distillation, RL, and the two external continuations, including their input dependencies. [Post-training harness](runs/lfm3-posttrain-pilot.bash) · [Ablation harness](runs/lfm3-ablation-pilot.bash) · [Extension harness](runs/lfm3-extension-pilot.bash)
