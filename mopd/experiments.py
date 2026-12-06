@@ -206,9 +206,12 @@ def _training_options(parser):
     parser.add_argument("--seed", type=_seed, required=True)
 
 
-def _specialist_options(parser):
+def _specialist_options(parser, *, objectives=None):
     parser.add_argument("--teacher", type=_domain_path, action="append", required=True, help="DOMAIN=ADAPTER")
-    parser.add_argument("--kl", choices=("forward", "reverse"), required=True)
+    if objectives is None:
+        parser.add_argument("--kl", choices=("forward", "reverse"), required=True)
+    else:
+        objectives.add_argument("--kl", choices=("forward", "reverse"), default=argparse.SUPPRESS)
     parser.add_argument("--teacher-routing", choices=("domain", "feedback", "prefix-feedback"), default="domain",
                         help="use the debugging teacher if available for any episode with a command or test failure "
                              "(feedback) or only for actions whose prompt retains an earlier failure (prefix-feedback)")
@@ -264,7 +267,18 @@ def _parser():
     _model_options(frozen, adapters=True)
     _training_options(frozen)
     frozen.add_argument("--trajectories", type=Path, required=True, help="completed train-split rollout run directory")
-    _specialist_options(frozen)
+    objectives = frozen.add_mutually_exclusive_group(required=True)
+    _specialist_options(frozen, objectives=objectives)
+    objectives.add_argument("--cached-opd", choices=("endpoint", "shift"), default=argparse.SUPPRESS,
+                            help="cache sampled-token scores from v2 train pass@1 traces and apply clipped OPD")
+    frozen.add_argument("--teacher-precursor", type=Path, default=argparse.SUPPRESS,
+                        help="frozen historical starting adapter shared by the shift teachers")
+    frozen.add_argument("--shift-anchor", type=Path, default=argparse.SUPPRESS,
+                        help="frozen adapter onto which to transport the teacher logit shift")
+    frozen.add_argument("--advantage-regulation", choices=("raw", "clip", "log"), default=argparse.SUPPRESS,
+                        help="regulate cached OPD advantages (default: log)")
+    frozen.add_argument("--prefix-tokens", type=_positive_int, default=argparse.SUPPRESS,
+                        help="score at most this many recorded action tokens per rollout (default: all)")
 
     for name, help_text in (
         ("onpolicy-distill", "distill fresh student trajectories with frozen teachers"),
@@ -576,6 +590,17 @@ def _validate_args(args):
         raise ValueError(f"{args.stage} requires --split train")
     if (args.stage in LIVE_TRAINING_STAGES or args.stage in {"specialist", "offline-distill"}) and args.adapter is None:
         raise ValueError(f"{args.stage} requires --adapter")
+    if args.stage == "offline-distill":
+        cached_opd = getattr(args, "cached_opd", None)
+        if cached_opd and args.teacher_routing != "domain":
+            raise ValueError("--cached-opd requires fixed domain teacher routing")
+        shift_requested = cached_opd == "shift"
+        if any(hasattr(args, option) != shift_requested for option in ("teacher_precursor", "shift_anchor")):
+            raise ValueError("--teacher-precursor and --shift-anchor are both required only for --cached-opd shift")
+        if cached_opd is None and (hasattr(args, "advantage_regulation") or hasattr(args, "prefix_tokens")):
+            raise ValueError("--advantage-regulation and --prefix-tokens require --cached-opd")
+        if cached_opd is not None and not hasattr(args, "advantage_regulation"):
+            args.advantage_regulation = "log"
     if args.stage == "onpolicy-distill":
         cache_path = getattr(args, "platonic_cache", None)
         cache_pin = getattr(args, "platonic_cache_sha256", None)
@@ -620,44 +645,68 @@ def _fixtures(args, evidence):
 
 def _completed_run(path, *, stages):
     path = path.resolve(strict=True)
-    manifest = _read_json(path / "manifest.json")
+    manifest_bytes = (path / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
     if (manifest["schema_version"] != SCHEMA_VERSION or manifest["status"] != "complete"
             or manifest["stage"] not in stages):
         raise ValueError(f"expected a completed {' or '.join(stages)} run at {path}")
-    return path, manifest
+    return path, manifest, hashlib.sha256(manifest_bytes).hexdigest()
 
 
 def _train_input(args, evidence, model, adapter):
     stages = ("baseline", "evaluate") if args.stage == "offline-distill" else ("references",)
-    path, manifest = _completed_run(args.trajectories if args.stage == "offline-distill" else args.references,
-                                    stages=stages)
-    if manifest["arguments"]["split"] != "train":
+    path, manifest, manifest_digest = _completed_run(
+        args.trajectories if args.stage == "offline-distill" else args.references, stages=stages,
+    )
+    rollout_args = manifest["arguments"]
+    cached_opd = getattr(args, "cached_opd", None)
+    if rollout_args["split"] != "train":
         raise ValueError("training data must come from the train split")
     if args.stage == "offline-distill":
-        if manifest.get("native_tools") or manifest["arguments"].get("native_tools"):
+        if manifest.get("native_tools") or rollout_args.get("native_tools"):
             raise ValueError("offline distillation requires JSON action trajectories; recollect without --native-tools")
-        if manifest["stage"] == "evaluate" and manifest["arguments"]["policy"] != "pass@1":
+        if manifest["stage"] == "evaluate" and rollout_args["policy"] != "pass@1":
             raise ValueError("offline distillation requires an unselected pass@1 trajectory run")
+        if cached_opd:
+            if manifest["stage"] != "evaluate" or rollout_args.get("catalog") != "v2":
+                raise ValueError("--cached-opd requires evaluate --catalog v2 --split train --policy pass@1")
+            temperature = rollout_args.get("temperature")
+            if (type(temperature) not in (int, float) or temperature != 1
+                    or rollout_args.get("constrain_actions") is not False or manifest.get("constrain_actions")
+                    or rollout_args.get("route") or manifest.get("routes")):
+                raise ValueError("--cached-opd requires unmasked temperature-1 rollouts from one starting adapter")
         rollout_model = manifest["model"]
         rollout_adapter = manifest.get("adapter")
         if (rollout_model["id"] != str(model["id"]) or rollout_model["revision"] != model["revision"]
                 or rollout_adapter is None or rollout_adapter["sha256"] != adapter["sha256"]):
             raise ValueError("offline trajectories must come from the same base revision and starting adapter")
         for option in ("enable_thinking", "quantization"):
-            if manifest["arguments"][option] != getattr(args, option):
+            if rollout_args[option] != getattr(args, option):
                 raise ValueError(f"offline trajectory input differs in {option}")
         stream = "candidates"
     else:
         stream = "references"
     source_file = path / (stream + ".jsonl")
+    trace_digest = hashlib.sha256()
+    rows = []
     with source_file.open("rb") as stream_file:
-        trace_digest = hashlib.file_digest(stream_file, "sha256").hexdigest()
-        stream_file.seek(0)
-        rows = [json.loads(line) for line in stream_file]
-    provenance = {"path": path, "manifest_sha256": _sha256(path / "manifest.json"),
-                  "trace_sha256": trace_digest, "source_sha256": manifest["source_sha256"]}
+        for line in stream_file:
+            trace_digest.update(line)
+            rows.append(json.loads(line))
+    provenance = {"path": path, "manifest_sha256": manifest_digest,
+                  "trace_sha256": trace_digest.hexdigest(), "source_sha256": manifest["source_sha256"]}
     if [row["task_id"] for row in rows] != manifest["task_ids"]:
         raise ValueError("trajectory task IDs differ from the source manifest")
+    if cached_opd:
+        from .data import load_split
+
+        train_tasks = {(fixture.id, fixture.domain) for fixture in load_split("train", catalog="v2")}
+        if len(set(manifest["task_ids"])) != len(rows) or any(
+            (row["task_id"], row["domain"]) not in train_tasks or row["policy"] != "pass@1"
+            or type(row["candidate"]) is not int or row["candidate"] != 0 or row["episode"]["task_id"] != row["task_id"]
+            for row in rows
+        ):
+            raise ValueError("--cached-opd requires one unselected candidate per known v2 train task in its domain")
     if stream == "references":
         if any(not row["verified"] for row in rows):
             raise ValueError("reference input contains an unverified trace")
@@ -667,7 +716,7 @@ def _train_input(args, evidence, model, adapter):
 
         if any(step["messages"][0]["content"] != SYSTEM_PROMPT for row in rows for step in row["episode"]["steps"]):
             raise ValueError("frozen trajectories use a different agent system prompt; recollect them")
-        provenance.update(rollout_arguments=manifest["arguments"], agent_prompt_sha256=_text_sha256(SYSTEM_PROMPT))
+        provenance.update(rollout_arguments=rollout_args, agent_prompt_sha256=_text_sha256(SYSTEM_PROMPT))
     evidence.update(training_input=provenance)
     if args.stage == "specialist":
         rows = [row for row in rows if row["domain"] == args.domain]
@@ -1032,6 +1081,7 @@ def _training(args, evidence):
     adapter = _adapter_identity(adapter_path) if adapter_path else None
     live = args.stage in LIVE_TRAINING_STAGES
     cross = args.stage == "cross-onpolicy"
+    cached_opd = getattr(args, "cached_opd", None)
     external = args.stage == "sft" and args.external_actions is not None
     hard_labels = args.stage == "sft" and args.teacher_labels is not None
     if cross:
@@ -1076,6 +1126,26 @@ def _training(args, evidence):
         "public_grading": "trusted_host" if live else None,
     }
     details = {}
+    shift = None
+    if cached_opd:
+        from .training import OPD_MAX_LOG_RATIO, OPD_RATIO_BOUNDS
+
+        cached_spec = {
+            "objective": cached_opd, "advantage_regulation": args.advantage_regulation,
+            "prefix_tokens": getattr(args, "prefix_tokens", None), "ratio_clip": OPD_RATIO_BOUNDS,
+            "max_log_ratio": OPD_MAX_LOG_RATIO, "score_dtype": "float32", "behavior_temperature": 1,
+            "student_mode": "eval", "teacher_routing": "domain",
+        }
+        if cached_opd == "shift":
+            anchor_name, precursor_name = "_cached_opd_anchor", "_cached_opd_precursor"
+            if anchor_name in teachers or precursor_name in teachers:
+                raise ValueError("Cached OPD shift adapter names collide with a domain teacher")
+            shift = (anchor_name, precursor_name)
+            cached_spec.update(
+                shift_anchor={**_adapter_identity(args.shift_anchor), "name": anchor_name},
+                teacher_precursor={**_adapter_identity(args.teacher_precursor), "name": precursor_name},
+            )
+        train_spec["cached_opd"] = cached_spec
     if cross:
         details["cross_teacher"] = {"model": teacher_source, **vars(teacher_options), "trainable": False}
         train_spec.update(details)
@@ -1088,11 +1158,19 @@ def _training(args, evidence):
     backend = _load_model(args, source, evidence, adapter=adapter, trainable=True)
     for domain, teacher in teachers.items():
         backend.load_teacher_adapter(domain, teacher["path"])
+    if shift is not None:
+        for key in ("shift_anchor", "teacher_precursor"):
+            frozen_adapter = cached_spec[key]
+            backend.load_teacher_adapter(frozen_adapter["name"], frozen_adapter["path"])
     auxiliary = auxiliary_factory(backend) if auxiliary_factory is not None else None
     trainer_options = {"auxiliary_parameters": auxiliary.parameters} if auxiliary is not None else {}
     trainer = ActionTrainer(backend, learning_rate=args.learning_rate, chunk_tokens=args.chunk_tokens,
                             max_grad_norm=train_spec["max_grad_norm"], use_trl_sft=train_spec["use_trl_sft"],
                             **trainer_options)
+    if cached_opd:
+        from .cached_opd import prepare_cache
+
+        cached_episodes, cache_stats = prepare_cache(args, evidence, trainer, rows, shift=shift)
     updates, auxiliary_updates = [], []
     for index in range(args.steps):
         metadata = {}
@@ -1133,7 +1211,16 @@ def _training(args, evidence):
             row = rows[index % len(rows)]
             domain, task_id = row["domain"], row["task_id"]
             steps = row["episode"]["steps"]
-            if args.stage == "offline-distill":
+            if cached_opd:
+                samples = cached_episodes[index]
+                metadata = {"teacher": domain, "teacher_routing": "domain", "teacher_reason": "task_domain",
+                            "cache_source_row": index % len(rows), "cached_actions": len(samples)}
+                if samples:
+                    metrics = trainer.cached_opd_step(samples, regulation=args.advantage_regulation)
+                else:
+                    metrics = None
+                    metadata["skip_reason"] = "no_sampled_actions"
+            elif args.stage == "offline-distill":
                 if any(backend.prompt_ids(step["messages"]) != step["prompt_ids"] for step in steps):
                     raise ValueError(f"frozen prompt token IDs differ from the current template for {task_id}")
                 metrics, metadata = _distill_update(trainer, steps, domain, teachers, args)
@@ -1147,6 +1234,8 @@ def _training(args, evidence):
             updates.append(metrics)
     if cross and not updates:
         raise ValueError("cross-onpolicy applied zero optimizer updates")
+    if cached_opd and not updates:
+        raise ValueError("cached OPD applied zero optimizer updates")
     output = evidence.path / "adapter"
     backend.save_adapter(output)
     summary = {
@@ -1157,6 +1246,8 @@ def _training(args, evidence):
         "training_seconds": sum(metric.seconds for metric in updates),
         "peak_vram_bytes": max((metric.peak_allocated_bytes for metric in updates), default=None),
     }
+    if cached_opd:
+        summary["cached_opd"] = cache_stats
     if cross:
         summary.update(aligned_bytes=sum(metric.aligned_bytes for metric in updates),
                        aligned_spans=sum(metric.aligned_spans for metric in updates))

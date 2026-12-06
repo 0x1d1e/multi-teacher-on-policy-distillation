@@ -68,6 +68,28 @@ class CachedCrossTokenizerAction:
 
 
 @dataclass(frozen=True)
+class CachedOPDAction:
+    """Selected, full-vocabulary log probabilities aligned to exact sampled IDs."""
+
+    action: ActionExample
+    behavior_logps: Sequence[float]
+    target_logps: Sequence[float]
+
+    def validate_scores(self) -> None:
+        minimum = torch.finfo(torch.float32).min
+        for scores in (self.behavior_logps, self.target_logps):
+            if len(scores) != len(self.action.target_ids) or any(
+                type(score) not in (float, int) or not minimum <= score <= 0 for score in scores
+            ):
+                raise ValueError("Cached OPD requires one finite nonpositive FP32 log probability per token and policy")
+
+
+AdvantageRegulation = Literal["raw", "clip", "log"]
+OPD_RATIO_BOUNDS = (0.8, 1.2)
+OPD_MAX_LOG_RATIO = 20.0
+
+
+@dataclass(frozen=True)
 class RewardedRollout:
     """Student actions and their terminal reward from the visible environment."""
 
@@ -313,6 +335,73 @@ class ActionTrainer:
         boundaries = {offset: index for index, offset in enumerate(offsets, 1)}
         return boundaries, torch.tensor(logprobs, device=self.student.device, dtype=torch.float32)
 
+    def score_cached_opd(
+        self,
+        action: ActionExample,
+        teacher: str,
+        *,
+        shift: tuple[str, str] | None = None,
+    ) -> tuple[CachedOPDAction, int]:
+        """Score the starting student and endpoint or (anchor, precursor) shift before training."""
+        self._validate_action(action)
+        behavior, target = [], []
+        chunks = 0
+        student = self.student
+        with student.execution_lock, torch.no_grad():
+            was_training = student.model.training
+            student.model.eval()
+            try:
+                for inputs, positions, targets in self._chunks(action, student.device):
+                    behavior.append(_selected_logps(student.action_logits(inputs, positions), targets))
+                    with student.scoring_teacher(teacher) as backend:
+                        target_logits = backend.action_logits(inputs, positions)
+                    if shift is not None:
+                        anchor, precursor = shift
+                        target_logits = target_logits.to(dtype=torch.float32, copy=True)
+                        with student.scoring_teacher(precursor) as backend:
+                            target_logits.sub_(backend.action_logits(inputs, positions))
+                        with student.scoring_teacher(anchor) as backend:
+                            target_logits.add_(backend.action_logits(inputs, positions))
+                    target.append(_selected_logps(target_logits, targets))
+                    del target_logits
+                    chunks += 1
+            finally:
+                student.model.train(was_training)
+        cached = CachedOPDAction(action, tuple(torch.cat(behavior).tolist()), tuple(torch.cat(target).tolist()))
+        cached.validate_scores()
+        return cached, chunks
+
+    def cached_opd_step(
+        self, actions: Sequence[CachedOPDAction], *, regulation: AdvantageRegulation,
+    ) -> StepMetrics:
+        """Apply one clipped policy-gradient update using only cached scores and student logits."""
+        if regulation not in {"raw", "clip", "log"}:
+            raise ValueError(f"Unknown advantage regulation: {regulation!r}")
+        weights, scores = [], []
+        for sample in actions:
+            sample.validate_scores()
+            weights.append((sample.action, 1.0))
+            behavior, target = torch.tensor(
+                (sample.behavior_logps, sample.target_logps), dtype=torch.float32, device=self.student.device,
+            ).unbind()
+            advantage = target - behavior
+            if regulation == "clip":
+                advantage = advantage.clamp(-2.0, 2.0)
+            elif regulation == "log":
+                advantage = advantage.sign() * advantage.abs().log1p()
+            scores.append((behavior, advantage))
+
+        def chunk_loss(index, chunk, logits, targets):
+            behavior, advantage = scores[index]
+            start = chunk * self.chunk_tokens
+            span = slice(start, start + len(targets))
+            return _cached_opd_loss(_selected_logps(logits, targets), behavior[span], advantage[span])
+
+        with self.student.execution_lock:
+            return self._update(
+                weights, sum(len(action.target_ids) for action, _ in weights), chunk_loss=chunk_loss, training=False,
+            )
+
     def rl_step(
         self,
         rollouts: Sequence[RewardedRollout],
@@ -409,11 +498,13 @@ class ActionTrainer:
         self,
         weighted_actions: Sequence[tuple[ActionExample, float]],
         normalizer: int,
-        loss_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+        loss_fn: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] | None = None,
         *,
         teacher: ModelBackend | str | tuple[str, ...] | None = None,
         reward_mean: float | None = None,
         position_weights: Sequence[torch.Tensor] | None = None,
+        chunk_loss: Callable[[int, int, torch.Tensor, torch.Tensor], torch.Tensor] | None = None,
+        training: bool = True,
         started: float | None = None,
         auxiliary_backward: Callable[[], None] | None = None,
         auxiliary_diagnostics: dict[str, float | None] | None = None,
@@ -433,7 +524,7 @@ class ActionTrainer:
         model = self.student.model
         was_training = model.training
         self.optimizer.zero_grad(set_to_none=True)
-        model.train()
+        model.train(training)
         try:
             for index, (action, weight) in enumerate(weighted_actions):
                 action_teacher = teacher[index] if isinstance(teacher, tuple) else teacher
@@ -441,16 +532,21 @@ class ActionTrainer:
                     if action_teacher is not None:
                         targets = self._teacher_logits(action_teacher, inputs, positions)
                     logits = self.student.action_logits(inputs, positions)
-                    if position_weights is None:
-                        loss = loss_fn(logits, targets)
-                    else:
+                    if chunk_loss is not None:
+                        loss = chunk_loss(index, chunk, logits, targets)
+                    elif position_weights is not None:
                         start = chunk * self.chunk_tokens
                         weights = position_weights[index][start:start + len(positions)]
                         loss = -_selected_logps(logits, targets).dot(weights)
+                    else:
+                        assert loss_fn is not None
+                        loss = loss_fn(logits, targets)
                     loss = loss * (weight / normalizer)
                     loss.backward()
                     total_loss += loss.detach()
                     del logits, targets, loss
+            if chunk_loss is not None and not torch.isfinite(total_loss).item():
+                raise ValueError("Cached OPD encountered a nonfinite student log probability or loss")
             if auxiliary_backward is not None:
                 kl_gradients = None
                 if auxiliary_diagnostics is not None:
@@ -525,6 +621,15 @@ def _trl_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch.Ten
 
 def _selected_logps(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
     return -F.cross_entropy(logits.float(), targets, reduction="none")
+
+
+def _cached_opd_loss(
+    current_logps: torch.Tensor, behavior_logps: torch.Tensor, advantage: torch.Tensor,
+) -> torch.Tensor:
+    ratio = (current_logps - behavior_logps.detach()).clamp(max=OPD_MAX_LOG_RATIO).exp()
+    advantage = advantage.detach()
+    loss = -torch.minimum(ratio * advantage, ratio.clamp(*OPD_RATIO_BOUNDS) * advantage)
+    return loss.masked_fill(~current_logps.isfinite(), torch.nan).sum()
 
 
 def _byte_boundaries(tokenizer, token_ids: Sequence[int]) -> tuple[bytes, dict[int, int]]:

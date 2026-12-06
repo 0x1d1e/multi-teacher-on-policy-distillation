@@ -1,0 +1,236 @@
+"""CPU checks for the cached same-tokenizer OPD objective and experiment path."""
+
+import math
+from pathlib import Path
+from threading import RLock
+from types import SimpleNamespace
+
+import pytest
+import torch
+from peft import LoraConfig, PeftModel, get_peft_model
+
+from mopd import agent, data, experiments, model
+from mopd.training import ActionExample, ActionTrainer, _cached_opd_loss
+
+MODEL = "student/model"
+REVISION = "a" * 40
+VOCAB_SIZE = 5
+
+
+def _base_model():
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(21)
+        base = torch.nn.Sequential(torch.nn.Linear(VOCAB_SIZE, VOCAB_SIZE))
+    base.name_or_path = MODEL
+    return base
+
+
+def _save_adapter(path, seed):
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(seed)
+        adapter = get_peft_model(_base_model(), LoraConfig(
+            r=2, lora_alpha=2, target_modules=["0"], revision=REVISION, init_lora_weights=False,
+        ))
+    adapter.save_pretrained(path, safe_serialization=True)
+    return path
+
+
+class _CPUBackend(model.ModelBackend):
+    def __init__(self, model_id, *, revision, adapter_path, trainable=False, **options):
+        self.model_id = model_id
+        self.revision = revision
+        self.trainable = trainable
+        self.local_files_only = options.get("local_files_only", True)
+        self.device = torch.device("cpu")
+        self.execution_lock = RLock()
+        self.vocab_size = VOCAB_SIZE
+        self._teacher_adapters = set()
+        self.model = PeftModel.from_pretrained(_base_model(), adapter_path, is_trainable=trainable).eval()
+        self.tokenizer = SimpleNamespace(save_pretrained=lambda output: None)
+        self.forwards = []
+
+    def prompt_ids(self, messages):
+        return [3, len(messages) % VOCAB_SIZE]
+
+    def action_logits(self, inputs, positions):
+        self.forwards.append((self.model.active_adapter, torch.is_grad_enabled(), self.model.training))
+        hidden = torch.nn.functional.one_hot(inputs, num_classes=VOCAB_SIZE).float().cumsum(dim=1)
+        return self.model(hidden[0, positions])
+
+
+def test_cached_opd_scores_normalize_the_shift_before_gather(tmp_path, monkeypatch):
+    paths = {name: _save_adapter(tmp_path / name, seed)
+             for seed, name in enumerate(("start", "teacher", "anchor", "precursor"))}
+    backend = _CPUBackend(MODEL, revision=REVISION, adapter_path=paths["start"], trainable=True)
+    for name in ("teacher", "anchor", "precursor"):
+        backend.load_teacher_adapter(name, paths[name])
+    raw_logits = backend.action_logits
+    monkeypatch.setattr(backend, "action_logits", lambda *args: raw_logits(*args).bfloat16())
+    trainer = ActionTrainer(backend, chunk_tokens=2)
+    action = ActionExample((1, 4), (2, 4, 0))
+    ids = torch.tensor([action.prompt_ids + action.target_ids])
+    positions = torch.arange(1, 4)
+    with torch.no_grad():
+        start_logits = backend.action_logits(ids, positions)
+        logits = {}
+        for name in ("teacher", "anchor", "precursor"):
+            with backend.scoring_teacher(name):
+                logits[name] = backend.action_logits(ids, positions).float()
+    shift, chunks = trainer.score_cached_opd(action, "teacher", shift=("anchor", "precursor"))
+    endpoint, _ = trainer.score_cached_opd(action, "teacher")
+    equal_shift, _ = trainer.score_cached_opd(action, "teacher", shift=("precursor", "precursor"))
+
+    def selected(values):
+        return values.float().log_softmax(-1)[torch.arange(3), torch.tensor(action.target_ids)]
+
+    assert chunks == 2
+    torch.testing.assert_close(torch.tensor(shift.behavior_logps), selected(start_logits))
+    torch.testing.assert_close(torch.tensor(endpoint.target_logps), selected(logits["teacher"]))
+    expected_shift = logits["anchor"] + (logits["teacher"] - logits["precursor"])
+    torch.testing.assert_close(torch.tensor(shift.target_logps), selected(expected_shift))
+    torch.testing.assert_close(torch.tensor(equal_shift.target_logps), torch.tensor(endpoint.target_logps))
+    assert not torch.allclose(torch.tensor(shift.target_logps), selected(logits["teacher"]))
+    assert all(not gradients and not training for _, gradients, training in backend.forwards)
+    assert backend.model.active_adapter == "default" and not backend.model.training
+
+
+def test_cached_opd_clipping_gradient_signs_and_bounds():
+    behavior = torch.tensor([-2.0] * 6 + [-1e10], requires_grad=True)
+    ratios = torch.tensor([1.0, 1.0, 1.3, 0.7, 0.7, 1.3, 1.0])
+    current = (behavior.detach() + ratios.log()).requires_grad_()
+    with torch.no_grad():
+        current[-1] = -1.0
+    advantage = torch.tensor([2.0, -2.0, 2.0, -2.0, 2.0, -2.0, -1.0], requires_grad=True)
+    loss = _cached_opd_loss(current, behavior, advantage)
+    ordinary = _cached_opd_loss(current[:-1], behavior[:-1], advantage[:-1])
+    torch.testing.assert_close(ordinary, torch.tensor(-2.0 * (1.2 - 0.8 + 0.7 - 1.3)))
+    assert math.isfinite(loss.item())
+    loss.backward()
+    torch.testing.assert_close(current.grad, torch.tensor([-2.0, 2.0, 0.0, 0.0, -1.4, 2.6, 0.0]))
+    assert behavior.grad is None and advantage.grad is None
+
+
+@pytest.mark.parametrize("case", ["shift", "endpoint", "masked", "temperature", "bad_cache"])
+def test_cached_opd_cli_uses_persisted_exact_scores_before_updates(tmp_path, monkeypatch, case):
+    start = _save_adapter(tmp_path / "start", 4)
+    teacher = _save_adapter(tmp_path / "teacher", 5)
+    anchor = _save_adapter(tmp_path / "anchor", 6)
+    precursor = _save_adapter(tmp_path / "precursor", 7)
+    fixtures = data.load_split("train", domain="coding", catalog="v2", limit=2, seed=3)
+    monkeypatch.setattr(data, "load_split", lambda *args, **kwargs: fixtures)
+    rollout = tmp_path / "rollout"
+    run = tmp_path / "distill"
+    backends = []
+
+    def load(*args, **kwargs):
+        backend = _CPUBackend(*args, **kwargs)
+        backends.append(backend)
+        return backend
+
+    def run_episode(backend, task, *, seed, **kwargs):
+        steps = []
+        if task.id == fixtures[0].id:
+            history = []
+            for tokens in ([1, 2], [4, 0], [3], []):
+                messages = agent.render_prompt(task, history)
+                steps.append(agent.Step(messages, '{"action":"test"}', tokens, backend.backend.prompt_ids(messages),
+                                        {"action": "test"}, "exit code 1"))
+                history.append((steps[-1].raw_response, steps[-1].observation))
+        return agent.Episode(task.id, seed, steps=steps, candidate_files=task.files)
+
+    monkeypatch.setattr(model, "ModelBackend", load)
+    monkeypatch.setattr(agent, "run_episode", run_episode)
+    common = ["--model", MODEL, "--revision", REVISION, "--device", "cuda:0", "--quantization", "none",
+              "--adapter", str(start), "--seed", "3"]
+    rollout_args = ["evaluate", "--run-dir", str(rollout), "--catalog", "v2", "--split", "train", "--limit", "2",
+                    "--policy", "pass@1", "--max-tokens", "8", "--max-turns", "4", "--max-seconds", "5",
+                    "--temperature", "0.5" if case == "temperature" else "1", *common]
+    if case == "masked":
+        rollout_args.append("--constrain-actions")
+    assert experiments.main(rollout_args) == 0
+    objective = "endpoint" if case == "endpoint" else "shift"
+    train_args = ["offline-distill", "--run-dir", str(run), "--trajectories", str(rollout), "--teacher",
+                  f"coding={teacher}", "--cached-opd", objective, "--chunk-tokens", "1", "--steps", "3",
+                  "--learning-rate", "0.01", *common]
+    if objective == "shift":
+        train_args.extend(["--shift-anchor", str(anchor), "--teacher-precursor", str(precursor), "--prefix-tokens", "3"])
+    else:
+        train_args.extend(["--advantage-regulation", "raw"])
+    if case == "bad_cache":
+        append = experiments.Evidence.append
+
+        def write_bad_score(self, name, row):
+            if name == "cached_opd" and row["update"] == 2:
+                row["actions"][-1]["target_logps"] = [1.0]
+            append(self, name, row)
+
+        monkeypatch.setattr(experiments.Evidence, "append", write_bad_score)
+    if case not in {"shift", "endpoint"}:
+        with pytest.raises(SystemExit, match="1"):
+            experiments.main(train_args)
+        manifest = experiments._read_json(run / "manifest.json")
+        assert manifest["status"] == "failed" and not (run / "updates.jsonl").exists()
+        assert not (run / "adapter").exists()
+        if case == "bad_cache":
+            assert "one finite nonpositive FP32 log probability" in manifest["error"]
+            assert len(backends[-1].forwards) == 12
+            assert all(not gradients for _, gradients, _ in backends[-1].forwards)
+        else:
+            assert "unmasked temperature-1" in manifest["error"] and len(backends) == 1
+        return
+
+    assert experiments.main(train_args) == 0
+    manifest = experiments._read_json(run / "manifest.json")
+    assert manifest["status"] == "complete"
+    spec = manifest["train_spec"]
+    pass_order = ["default", "coding"]
+    if objective == "shift":
+        assert spec["cached_opd"]["advantage_regulation"] == "log"
+        assert spec["cached_opd"]["shift_anchor"]["sha256"] == experiments._adapter_identity(anchor)["sha256"]
+        assert spec["cached_opd"]["teacher_precursor"]["sha256"] == experiments._adapter_identity(precursor)["sha256"]
+        pass_order.extend(spec["cached_opd"][key]["name"] for key in ("teacher_precursor", "shift_anchor"))
+    else:
+        assert spec["cached_opd"]["advantage_regulation"] == "raw"
+        assert "shift_anchor" not in spec["cached_opd"] and "teacher_precursor" not in spec["cached_opd"]
+    assert spec["training_input"]["trace_sha256"] == experiments._sha256(rollout / "candidates.jsonl")
+    assert spec["training_input"]["manifest_sha256"] == experiments._sha256(rollout / "manifest.json")
+    stats = manifest["cached_opd_cache"]
+    assert stats == manifest["summary"]["cached_opd"]
+    cache = run / stats["path"]
+    assert stats["train_spec_sha256"] == manifest["train_spec_sha256"] == experiments._text_sha256(experiments._json(spec))
+    assert stats["sha256"] == experiments._sha256(cache)
+    assert stats["empty_rollouts"] == 1
+    rows = list(experiments._read_rows(cache))
+    recorded, _ = experiments._read_rows(rollout / "candidates.jsonl")
+    steps = recorded["episode"]["steps"]
+    assert [(row["update"], row["source_row"], row["task_id"], row["teacher"]) for row in rows] == [
+        (0, 0, fixtures[0].id, "coding"), (1, 1, fixtures[1].id, "coding"), (2, 0, fixtures[0].id, "coding"),
+    ]
+    assert rows[0]["actions"] == rows[2]["actions"] and rows[1]["actions"] == []
+    selected = [(turn, step["prompt_ids"], step["token_ids"]) for turn, step in enumerate(steps) if step["token_ids"]]
+    if objective == "shift":
+        selected = [selected[0], (1, steps[1]["prompt_ids"], steps[1]["token_ids"][:1])]
+    assert [(scored["turn"], scored["prompt_ids"], scored["target_ids"]) for scored in rows[0]["actions"]] == selected
+    tokens = sum(len(ids) for _, _, ids in selected)
+    assert stats["distinct_actions"] == len(selected)
+    assert stats["score_passes"] == tokens * len(pass_order)
+    assert (stats["scored_tokens"], stats["scheduled_tokens"]) == (tokens, 2 * tokens)
+    assert backends[1].forwards == (
+        [(name, False, False) for name in pass_order] * tokens + [("default", True, False)] * (2 * tokens)
+    )
+    updates = list(experiments._read_rows(run / "updates.jsonl"))
+    assert [row["optimizer_step"] for row in updates] == [True, False, True]
+    assert updates[1]["skip_reason"] == "no_sampled_actions"
+    advantages = [target - behavior for scored in rows[0]["actions"]
+                  for target, behavior in zip(scored["target_logps"], scored["behavior_logps"], strict=True)]
+    if objective == "shift":
+        advantages = [math.copysign(math.log1p(abs(value)), value) for value in advantages]
+    assert updates[0]["metrics"]["loss"] == pytest.approx(-sum(advantages) / tokens)
+    assert all(math.isfinite(row["metrics"]["loss"]) and row["metrics"]["gradient_norm"] > 0
+               for row in updates if row["optimizer_step"])
+    output_path = Path(manifest["summary"]["adapter"]["path"])
+    assert manifest["summary"]["adapter"]["sha256"] != experiments._adapter_identity(start)["sha256"]
+    reloaded = _CPUBackend(MODEL, revision=REVISION, adapter_path=output_path)
+    with torch.no_grad():
+        ids, positions = torch.tensor([[3, 2, 1]]), torch.tensor([1, 2])
+        torch.testing.assert_close(reloaded.action_logits(ids, positions), backends[1].action_logits(ids, positions))
