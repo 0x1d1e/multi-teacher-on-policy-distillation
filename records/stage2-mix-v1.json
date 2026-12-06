@@ -1,0 +1,75 @@
+{
+  "stage": "2",
+  "date": "2026-12-06",
+  "experiment": "Redundant-test loop guard + retry_temperature=0.2 ablation and 288-task v2+v1 mixed reference SFT",
+  "status": "both negative vs sft-s37 greedy adaptive k=2 (14/48); mixed SFT collapsed coding 7->1/20 while commands stayed 4/12",
+  "arms": {
+    "sft-s37-adaptive2-guard": {
+      "manifest_sha256": "cb4b4cb2ecbb51b6d4e8503760a253f8fdb7b98f85a7a6728a051d78f44d4a38",
+      "results_sha256": "18b0703836315c43dcf85db2e3eca79ff394038137bd45fd69b6c460ad32bd26",
+      "public_pass": 14,
+      "private_pass": 12,
+      "budget_exhausted_tasks": 8,
+      "wall_seconds": 1858.3,
+      "by_domain_private": {
+        "coding": 8,
+        "commands": 4
+      },
+      "policy": "adaptive",
+      "k": 2,
+      "temperature": 0.0,
+      "retry_temperature": 0.2,
+      "paired_vs_greedy_adaptive2": {
+        "gains": [],
+        "losses": [
+          "dev-first-match-04",
+          "dev-roman-labels-03"
+        ]
+      }
+    },
+    "sft-mix-s37-train": {
+      "manifest_sha256": "97aac2c425699571071c798882415414ac62f73239a5f01498b9b1be3611e11d",
+      "steps": 288,
+      "learning_rate": 0.00015,
+      "seed": 37,
+      "wall_seconds": 683.4,
+      "sources": {
+        "v2_train": 240,
+        "v1_train": 48,
+        "dev_overlap": 0
+      }
+    },
+    "sft-mix-s37-dev": {
+      "manifest_sha256": "5b11846030798f5608f2b7fd3de070a0bb57ba1c0aa5188756cc262288af1ba8",
+      "results_sha256": "19dfaec25b60153f6d4d904fbca9ec9171904922a0bfa6ba1deba379e498fb73",
+      "public_pass": 8,
+      "private_pass": 5,
+      "budget_exhausted_tasks": 3,
+      "wall_seconds": 787.0,
+      "by_domain_private": {
+        "commands": 4,
+        "coding": 1
+      },
+      "policy": "pass@1",
+      "temperature": 0.0,
+      "max_turns": 8,
+      "max_seconds": 45
+    },
+    "sft-mix-s37-adaptive2": {
+      "manifest_sha256": "c3f1f297a480629b1e60238f0fd8f97f48471bab3d6ab66e9516b97a554ebeee",
+      "results_sha256": "450b629b99b374b3c90dd3fed38991b0202a2cccb9099c862756f7842794f3af",
+      "public_pass": 9,
+      "private_pass": 6,
+      "budget_exhausted_tasks": 5,
+      "wall_seconds": 1605.7,
+      "by_domain_private": {
+        "commands": 4,
+        "coding": 2
+      },
+      "policy": "adaptive",
+      "k": 2,
+      "temperature": 0.0,
+      "retry_temperature": 0.2
+    }
+  }
+}

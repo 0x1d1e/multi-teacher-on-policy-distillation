@@ -385,3 +385,14 @@ Testing the same `sft-s37` adapter on the 48-task v2 dev split (seed 37, tempera
 | Anchor (8 turns, 45 s) | `pass@1` | 13/48 | 11/48 | 5 | 960.9 |
 | Extended budget (16 turns, 120 s) | `pass@1` | 13/48 | 11/48 | 0 | 1,096.5 |
 | Adaptive retry (k=2, 16 turns, 90 s) | `adaptive` | 15/48 | 14/48 | 9 | 1,902.2 |
+
+### Loop-guard + retry-temperature ablation and 288-task mixed SFT (v2 dev)
+
+Follow-up runs tested (1) adding the redundant-`test` loop guard with `--retry-temperature 0.2` on `sft-s37`, and (2) training a fresh 288-step LoRA (`sft-mix-s37`, lr `1.5e-4`, seed 37) on the disjoint union of 240 `v2` + 48 `v1` verified traces. Both regressed: `sft-s37` with loop guard + `retry_temp=0.2` dropped from 14/48 to **12/48** (0 gains, 2 losses: `dev-first-match-04`, `dev-roman-labels-03`), and `sft-mix-s37` collapsed coding from 7/20 to **1/20** (`pass@1` **5/48**, `adaptive k=2` **6/48**) without improving commands (4/12). Greedy `sft-s37` `adaptive k=2` (**14/48**) remains the best dev arm. [Mix and guard record](records/stage2-mix-v1.json)
+
+| Arm (48-task v2 dev, seed 37) | Policy | Public | Private | Coding | Debugging | Commands |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `sft-s37` greedy adaptive (baseline) | `adaptive` (`k=2`, `t=0`) | 15/48 | 14/48 | 9/20 | 1/16 | 4/12 |
+| `sft-s37` guard + `retry_temp=0.2` | `adaptive` (`k=2`, `t=0/0.2`) | 14/48 | 12/48 | 8/20 | 0/16 | 4/12 |
+| `sft-mix-s37` (288 `v2+v1` refs) | `pass@1` (`t=0`) | 8/48 | 5/48 | 1/20 | 0/16 | 4/12 |
+| `sft-mix-s37` (288 `v2+v1` refs) | `adaptive` (`k=2`, `t=0/0.2`) | 9/48 | 6/48 | 2/20 | 0/16 | 4/12 |
