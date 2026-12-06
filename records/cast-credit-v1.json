@@ -1,0 +1,44 @@
+{
+  "experiment": "Cross-tokenizer per-span credit versus uniform credit at matched exposure",
+  "status": "negative; no gain from per-span weighting",
+  "date": "2026-12-06",
+  "stage": 2,
+  "protocol": {
+    "model": "LFM3-1.7B",
+    "revision": "f382538cba9c99c6706a608e91c567c7b530b751",
+    "quantization": "4bit",
+    "behavior": "12 frozen v2 train rollouts from the shared SFT adapter, whole-action episodes, exact sampled-token scores",
+    "training": "12 optimizer steps, lr 2e-5, chunk 32, AdamW, identical behavior and teacher scores in both arms",
+    "arms": {
+      "cast": "teacher advantage projected to student tokens and assigned a per-span share (uniform within span)",
+      "uniform": "the same total teacher mass spread uniformly over the same student action tokens"
+    },
+    "evaluation": "48 v2 dev tasks, pass@1, greedy, 1024 tokens, 8 turns, 45 seconds, trusted private grading",
+    "initial_adapter": "runs/stage2-core-v2/sft-s37/adapter"
+  },
+  "results": {
+    "sft_anchor": {"private_passed": 11, "trials": 48},
+    "uniform": {"private_passed": 12, "trials": 48, "public_passed": 14, "budget_exhausted": 9},
+    "cast": {"private_passed": 11, "trials": 48, "public_passed": 13, "budget_exhausted": 16},
+    "paired_cast_minus_uniform": {"delta": -0.020833333333333332, "low": -0.10416666666666667, "high": 0.041666666666666664, "confidence": 0.95, "resamples": 10000}
+  },
+  "observation": "Per-span credit changed termination behavior more than action choice: 16 cast-arm tasks hit a cap without a selection versus 9 uniform-arm tasks. The one-task private difference is inside the paired interval and matches the anchor's own 11/48. This 12-step pilot does not support scaling per-span credit; the whole-action exposure suite is the next separating test.",
+  "review": {
+    "verdict": "PASS on parity; caveats recorded",
+    "findings": [
+      "Prompts, behavior tokens, optimizer steps, seed and starting adapter are identical across arms.",
+      "Span shares are equal per student token within a span, not proportional to bytes; this matches the stated uniform_within_span projection.",
+      "Chunked advantage pooling can move credit across span boundaries within a 6-token chunk while preserving each chunk's total.",
+      "Step-0 advantage ratio uses log_softmax versus cross_entropy, a measured ~6e-8 loss difference; no rescore diagnostic is attached to this path."
+    ]
+  },
+  "artifacts_sha256": {
+    "runs/stage2-core-v2/cast-train/manifest.json": "e4420c255c7c461da20587d36f7e2582aef62de137b6b5a06e3ea2869ab1686a",
+    "runs/stage2-core-v2/cast-train/cast/adapter/adapter_model.safetensors": "980a776fa61686df8921e18ffc99e4a13384927d1c253eb02dc4a13a02596d9b",
+    "runs/stage2-core-v2/cast-train/uniform/adapter/adapter_model.safetensors": "9984e07ad7ca6a957e1b3921a8870ebd9f569708109c311b55bc0b7dc04737ac",
+    "runs/stage2-core-v2/cast-uniform-dev/manifest.json": "a9083c975d68880acce95956edf4adeabf19a3fabcef9ce56dcfd3c867a59221",
+    "runs/stage2-core-v2/cast-uniform-dev/results.jsonl": "3a27b27f90a9238b8d8447d5047feb5687334808b0249dad4b1b1c08351e4efc",
+    "runs/stage2-core-v2/cast-credit-dev/manifest.json": "c3ef62a08692dd3bb860ddab0452422ab67b084931db387ecd6511d61c105952",
+    "runs/stage2-core-v2/cast-credit-dev/results.jsonl": "4e9d406f04e0528552e4aa45c56190c7a499f53d028cd5ff00c549b7dcf6c1e8"
+  }
+}
