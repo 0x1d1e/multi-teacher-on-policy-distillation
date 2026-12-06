@@ -407,3 +407,9 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
 | `sft-mix-basekl-lr5e5` (288 refs) | `pass@1` (`t=0`) | **18/48** | **13/48** | 10/20 | 0/16 | 3/12 |
 | `sft-mix-basekl-lr5e5` (288 refs) | `adaptive` (`k=2`, `t=0`) | **20/48** | 15/48 | 11/20 | 1/16 | 3/12 |
 | `rl-v2-rloo-s37` (5/36 steps) | `pass@1` (`t=0`) | 12/48 | 11/48 | 7/20 | 0/16 | 4/12 |
+
+### Stage 3 Strata Qwen4-35B-A3B Distillation (`records/stage3-strata-v1.json`)
+- **Teacher**: `Qwen4-35B-A3B` via `strata` (`bin/strata`, trunk=40) collected **193/240 (80.4%)** private-verified on `v2 train` (1,381.6s) and **40/48 (83.3%)** on `v1 train` (232.6s) → **199** strictly schema-clean references (`v2=167, v1=32`).
+- **Student (`sft-qwen4-basekl-lr5e5`, 199 steps, `base_kl=0.1`, `lr=5e-5`, seed 37, 585.1s, 3.02 GiB peak VRAM)**:
+  - `pass@1` (`t=0`, 8t/45s): **18/48 pub / 17/48 priv (35.4%)** — `coding 11/20`, `commands 6/12`, `debugging 0/16` (**+4 priv** over prior `pass@1` best `13/48`).
+  - `adaptive k=2` (`t=0`, 16t/90s): **20/48 pub / 19/48 priv (39.6%)** — `coding 13/20`, `commands 6/12`, `debugging 0/16` (**+3 priv** over prior overall best `16/48`).

@@ -1,0 +1,134 @@
+{
+  "evaluations": {
+    "adaptive2": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 13,
+          "public_passed": 14,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 6,
+          "public_passed": 6,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 0,
+          "public_passed": 0,
+          "total": 16
+        }
+      },
+      "private_passed": 19,
+      "public_passed": 20,
+      "run_dir": "runs/stage3-strata-v1/sft-qwen4-basekl-lr5e5-adaptive2",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "adaptive": {
+            "budget_exhausted_attempts": 11,
+            "budget_exhausted_tasks": 7,
+            "candidates": 78,
+            "generated_tokens": 26412,
+            "peak_vram_bytes": 2526040576,
+            "prompt_tokens": 264976,
+            "seconds": 1513.5870906487107,
+            "selected_private_pass_rate": 0.3958333333333333,
+            "selected_public_pass_rate": 0.4166666666666667,
+            "task_count": 48,
+            "wall_overrun_tasks": 6
+          }
+        }
+      },
+      "total": 48
+    },
+    "pass@1": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 11,
+          "public_passed": 12,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 6,
+          "public_passed": 6,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 0,
+          "public_passed": 0,
+          "total": 16
+        }
+      },
+      "private_passed": 17,
+      "public_passed": 18,
+      "run_dir": "runs/stage3-strata-v1/sft-qwen4-basekl-lr5e5-dev",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "pass@1": {
+            "budget_exhausted_attempts": 5,
+            "budget_exhausted_tasks": 5,
+            "candidates": 48,
+            "generated_tokens": 15277,
+            "peak_vram_bytes": 2486776320,
+            "prompt_tokens": 148729,
+            "seconds": 884.4583271481097,
+            "selected_private_pass_rate": 0.3541666666666667,
+            "selected_public_pass_rate": 0.375,
+            "task_count": 48,
+            "wall_overrun_tasks": 5
+          }
+        }
+      },
+      "total": 48
+    }
+  },
+  "stage": "stage3-strata-v1",
+  "student_train": {
+    "base_kl_weight": 0.1,
+    "base_model_revision": "f382538cba9c99c6706a608e91c567c7b530b751",
+    "learning_rate": 5e-05,
+    "run_dir": "runs/stage3-strata-v1/sft-qwen4-basekl-lr5e5",
+    "seed": 37,
+    "steps": 199,
+    "summary": {
+      "adapter": {
+        "path": "/home/kosal/mopd/runs/stage3-strata-v1/sft-qwen4-basekl-lr5e5/adapter",
+        "sha256": {
+          "adapter_config.json": "1fb1e1deb393d17d2c9543e57d658158cf3941a61f75c85c29b181209a33ee43",
+          "adapter_model.safetensors": "ad39838ef583118432c8cb3a6e6a60a552e7a1a7964beb9bee0bbca15c0ed559"
+        }
+      },
+      "base_kl": {
+        "loss": 0.17827955464648795,
+        "teacher_seconds": 116.86115250396729
+      },
+      "optimizer_steps": 199,
+      "peak_vram_bytes": 3241264640,
+      "prompt_tokens": 638734,
+      "skipped_steps": 0,
+      "steps": 199,
+      "target_tokens": 49631,
+      "training_seconds": 585.0569646223448
+    }
+  },
+  "teacher": {
+    "backend": "strata (bin/strata, trunk=40, pack-trunk40)",
+    "merged_verified": 199,
+    "model": "Qwen4-35B-A3B",
+    "v1_train_collected": {
+      "private_passed": 40,
+      "public_passed": 41,
+      "schema_kept": 32,
+      "seconds": 232.6,
+      "total": 48
+    },
+    "v2_train_collected": {
+      "private_passed": 193,
+      "public_passed": 200,
+      "schema_kept": 167,
+      "seconds": 1381.6,
+      "total": 240
+    }
+  }
+}
