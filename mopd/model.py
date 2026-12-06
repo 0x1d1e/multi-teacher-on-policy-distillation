@@ -28,6 +28,79 @@ class GenerationMetrics:
     peak_reserved_bytes: int
 
 
+SAMPLED_LOGPS_MODEL = "LiquidAI/LFM3-1.7B"
+SAMPLED_LOGPS_REVISION = "f382538cba9c99c6706a608e91c567c7b530b751"
+SAMPLED_LOGPS_TRANSFORMERS = "5.24.1"
+
+
+def _sampled_logps_model(model_id: str | Path, revision: str | None) -> bool:
+    path = Path(model_id).expanduser()
+    return revision == SAMPLED_LOGPS_REVISION and (
+        str(model_id) == SAMPLED_LOGPS_MODEL
+        or (path.is_dir() and path.name == revision and path.parent.name == "snapshots")
+    )
+
+
+class _SampledLogpsProcessor:
+    """Remember one FP32 score row, then gather the ID that HF actually appended."""
+
+    def __init__(self, prompt_length: int):
+        self.prompt_length = prompt_length
+        self._row: torch.Tensor | None = None
+        self._normalizer: torch.Tensor | None = None
+        self._selected: list[torch.Tensor] = []
+
+    def _gather(self, token: torch.Tensor) -> None:
+        assert self._row is not None and self._normalizer is not None
+        self._selected.append(self._row.gather(0, token.reshape(1)) - self._normalizer)
+        self._row = self._normalizer = None
+
+    def __call__(self, input_ids: torch.Tensor, scores: torch.Tensor) -> torch.Tensor:
+        next_position = self.prompt_length + len(self._selected) + int(self._row is not None)
+        if input_ids.shape != (1, next_position) or scores.shape[0] != 1 or scores.dtype != torch.float32:
+            raise ValueError("Sampled log probabilities require sequential FP32 score rows for one sequence")
+        if self._row is not None:
+            self._gather(input_ids[0, -1])
+        self._row = scores.detach()[0]
+        self._normalizer = self._row.logsumexp(dim=0)
+        return scores
+
+    def finish(self, output: torch.Tensor) -> tuple[float, ...]:
+        if self._row is None or output.shape != (1, self.prompt_length + len(self._selected) + 1):
+            raise ValueError("Sampled log probabilities do not align with the final sequence")
+        self._gather(output[0, -1])
+        values = tuple(torch.cat(self._selected).tolist())
+        if any(not math.isfinite(value) or value > 0 for value in values):
+            raise ValueError("Sampled log probabilities must be finite and nonpositive")
+        return values
+
+
+def _sampled_logps_processor(model, config, prompt_length: int) -> _SampledLogpsProcessor:
+    """Check the effective HF generation configuration before attaching the recorder."""
+    from transformers import LogitsProcessorList
+
+    effective, _ = model._prepare_generation_config(config)
+    if (
+        model.config.is_encoder_decoder or effective.get_generation_mode().value != "sample"
+        or effective.num_beams != 1 or effective.num_return_sequences != 1
+        or effective.temperature != 1.0 or effective.top_k != 0 or effective.top_p != 1.0
+        or effective.max_time is not None or effective.stop_strings is not None
+        or effective.return_dict_in_generate or effective.output_scores or effective.output_logits
+    ):
+        raise ValueError("Sampled log probabilities require standard temperature-1 HF sampling of one sequence")
+    recorder = _SampledLogpsProcessor(prompt_length)
+    # Transformers 5.24.1 merges custom processors before sampling warpers and normalization.
+    # Resolve that same stack on CPU, including checkpoint defaults inherited by GenerationConfig.
+    cpu = torch.device("cpu")
+    model._prepare_special_tokens(effective, kwargs_has_attention_mask=True, device=cpu, batch_size=1)
+    dummy_ids = torch.zeros((1, 1), dtype=torch.long)
+    processors = model._get_logits_processor(effective, input_ids_seq_length=prompt_length, encoder_input_ids=dummy_ids,
+                                             logits_processor=LogitsProcessorList([recorder]), device=cpu)
+    if list(processors) != [recorder]:
+        raise ValueError("Sampled log probabilities require an unmodified HF sampling distribution")
+    return recorder
+
+
 class ConstrainedActionError(ValueError):
     """The agent action grammar cannot continue or finish this generation."""
 
@@ -147,6 +220,7 @@ class ModelBackend:
         enable_thinking: bool = False,
         constrain_actions: bool = False,
         native_tools: bool = False,
+        record_sampled_logps: bool = False,
         lora_rank: int = 16,
         lora_alpha: int = 32,
         target_modules: list[str] | str | None = None,
@@ -160,6 +234,12 @@ class ModelBackend:
 
         if Version(transformers.__version__) < Version("5.24.1"):
             raise RuntimeError("ModelBackend requires transformers>=5.24.1 for native LFM3 support")
+        if record_sampled_logps and (
+            not _sampled_logps_model(model_id, revision) or constrain_actions or native_tools or trainable
+            or adapter_path is None or transformers.__version__ != SAMPLED_LOGPS_TRANSFORMERS
+        ):
+            raise ValueError(f"Sampled log probabilities require the pinned LFM3 checkpoint, one frozen adapter, "
+                             f"unmasked JSON actions, and Transformers {SAMPLED_LOGPS_TRANSFORMERS}")
         self.device = torch.device(device)
         if self.device.type != "cuda" or not torch.cuda.is_available():
             raise RuntimeError("ModelBackend requires a CUDA device with native BF16 support")
@@ -178,6 +258,8 @@ class ModelBackend:
         self.native_tools = native_tools
         self.local_files_only = local_files_only
         self.last_generation_metrics: GenerationMetrics | None = None
+        self.record_sampled_logps = record_sampled_logps
+        self.last_sampled_logps: tuple[float, ...] | None = None
         self._teacher_adapters: set[str] = set()
         source = dict(revision=revision, local_files_only=local_files_only, trust_remote_code=False)
         self.tokenizer = AutoTokenizer.from_pretrained(self.model_id, **source)
@@ -198,6 +280,8 @@ class ModelBackend:
             attn_implementation="sdpa",
             use_safetensors=True,
         )
+        if record_sampled_logps and self.model.config.model_type != "lfm3":
+            raise ValueError("Sampled log probabilities require native LFM3")
         self.vocab_size = self.model.config.get_text_config().vocab_size
         config = self.model.generation_config
         eos_ids = config.eos_token_id
@@ -346,11 +430,16 @@ class ModelBackend:
         )
         with self._generation_slot(deadline):
             self.last_generation_metrics = None
+            self.last_sampled_logps = None
             torch.cuda.synchronize(self.device)
             torch.cuda.reset_peak_memory_stats(self.device)
             started = perf_counter()
             inputs = torch.tensor([prompt_ids], dtype=torch.long, device=self.device)
             options = {}
+            recorder = None
+            if self.record_sampled_logps:
+                recorder = _sampled_logps_processor(self.model.get_base_model(), config, len(prompt_ids))
+                options["logits_processor"] = LogitsProcessorList([recorder])
             if self.constrain_actions:
                 from lmformatenforcer import JsonSchemaParser, TokenEnforcer
 
@@ -374,6 +463,7 @@ class ModelBackend:
                         )
             finally:
                 self.model.train(was_training)
+            sampled_logps = recorder.finish(output) if recorder is not None else None
             token_ids = output[0, len(prompt_ids):].tolist()
             text = self.tokenizer.decode(token_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False)
             torch.cuda.synchronize(self.device)
@@ -389,6 +479,7 @@ class ModelBackend:
                     _parse_action(text)
                 except ValueError as error:
                     raise ConstrainedActionError("Generation ended before a valid agent action was complete") from error
+            self.last_sampled_logps = sampled_logps
             return Generation(text=text, token_ids=token_ids, prompt_ids=prompt_ids)
 
     def action_logits(self, input_ids: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:

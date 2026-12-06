@@ -74,14 +74,20 @@ class CachedOPDAction:
     action: ActionExample
     behavior_logps: Sequence[float]
     target_logps: Sequence[float]
+    rescored_behavior_logps: Sequence[float] | None = None
 
     def validate_scores(self) -> None:
-        minimum = torch.finfo(torch.float32).min
-        for scores in (self.behavior_logps, self.target_logps):
-            if len(scores) != len(self.action.target_ids) or any(
-                type(score) not in (float, int) or not minimum <= score <= 0 for score in scores
-            ):
-                raise ValueError("Cached OPD requires one finite nonpositive FP32 log probability per token and policy")
+        length = len(self.action.target_ids)
+        _validate_opd_logps(self.behavior_logps, length)
+        _validate_opd_logps(self.target_logps, length)
+        if self.rescored_behavior_logps is not None:
+            _validate_opd_logps(self.rescored_behavior_logps, length)
+
+
+def _validate_opd_logps(scores: Sequence[float], length: int) -> None:
+    minimum = torch.finfo(torch.float32).min
+    if len(scores) != length or any(type(score) not in (float, int) or not minimum <= score <= 0 for score in scores):
+        raise ValueError("Cached OPD requires one finite nonpositive FP32 log probability per token and policy")
 
 
 AdvantageRegulation = Literal["raw", "clip", "log"]
@@ -373,6 +379,7 @@ class ActionTrainer:
 
     def cached_opd_step(
         self, actions: Sequence[CachedOPDAction], *, regulation: AdvantageRegulation,
+        ratio_diagnostics: dict[str, float | int] | None = None,
     ) -> StepMetrics:
         """Apply one clipped policy-gradient update using only cached scores and student logits."""
         if regulation not in {"raw", "clip", "log"}:
@@ -391,15 +398,25 @@ class ActionTrainer:
                 advantage = advantage.sign() * advantage.abs().log1p()
             scores.append((behavior, advantage))
 
+        log_ratios = []
+
         def chunk_loss(index, chunk, logits, targets):
             behavior, advantage = scores[index]
             start = chunk * self.chunk_tokens
             span = slice(start, start + len(targets))
-            return _cached_opd_loss(_selected_logps(logits, targets), behavior[span], advantage[span])
+            current = _selected_logps(logits, targets)
+            log_ratios.append(current.detach() - behavior[span])
+            return _cached_opd_loss(current, behavior[span], advantage[span])
+
+        def check_ratios():
+            diagnostics = _opd_ratio_diagnostics(torch.cat(log_ratios))
+            if ratio_diagnostics is not None:
+                ratio_diagnostics.update(diagnostics)
 
         with self.student.execution_lock:
             return self._update(
                 weights, sum(len(action.target_ids) for action, _ in weights), chunk_loss=chunk_loss, training=False,
+                before_step=check_ratios,
             )
 
     def rl_step(
@@ -508,6 +525,7 @@ class ActionTrainer:
         started: float | None = None,
         auxiliary_backward: Callable[[], None] | None = None,
         auxiliary_diagnostics: dict[str, float | None] | None = None,
+        before_step: Callable[[], None] | None = None,
     ) -> StepMetrics:
         if not weighted_actions or normalizer <= 0:
             raise ValueError("An update requires at least one nonempty action")
@@ -547,6 +565,8 @@ class ActionTrainer:
                     del logits, targets, loss
             if chunk_loss is not None and not torch.isfinite(total_loss).item():
                 raise ValueError("Cached OPD encountered a nonfinite student log probability or loss")
+            if before_step is not None:
+                before_step()
             if auxiliary_backward is not None:
                 kl_gradients = None
                 if auxiliary_diagnostics is not None:
@@ -621,6 +641,26 @@ def _trl_cross_entropy(logits: torch.Tensor, targets: torch.Tensor) -> torch.Ten
 
 def _selected_logps(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
     return -F.cross_entropy(logits.float(), targets, reduction="none")
+
+
+def _opd_ratio_diagnostics(log_ratios: torch.Tensor) -> dict[str, float | int]:
+    """Use uncapped max-scaled weights for Kish ESS and the loss cap for ratio min/max."""
+    log_ratios = log_ratios.to(torch.float64)
+    lower, upper = map(math.log, OPD_RATIO_BOUNDS)
+    low, high = torch.aminmax(log_ratios)
+    scaled = (log_ratios - high).exp()
+    ess = scaled.sum().square() / scaled.square().sum()
+    outside = ((log_ratios < lower) | (log_ratios > upper)).sum().to(torch.float64)
+    ratio_low, ratio_high = torch.stack((low, high)).clamp(max=OPD_MAX_LOG_RATIO).exp().unbind()
+    minimum, maximum, log_min, log_max, outside_count, kish_ess = torch.stack(
+        (ratio_low, ratio_high, low, high, outside, ess),
+    ).tolist()
+    if not all(math.isfinite(value) for value in (minimum, maximum, log_min, log_max, outside_count, kish_ess)):
+        raise ValueError("Cached OPD encountered a nonfinite importance ratio")
+    count = log_ratios.numel()
+    return {"token_count": count, "ratio_min": minimum, "ratio_max": maximum,
+            "log_ratio_min": log_min, "log_ratio_max": log_max, "outside_clip_count": int(outside_count),
+            "outside_clip_fraction": outside_count / count, "kish_ess": kish_ess, "kish_ess_fraction": kish_ess / count}
 
 
 def _cached_opd_loss(

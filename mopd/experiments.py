@@ -244,6 +244,8 @@ def _parser():
     evaluate.add_argument("--route", type=_domain_path, action="append", help="DOMAIN=ADAPTER")
     evaluate.add_argument("--policy", choices=("pass@1", "fixed", "adaptive", "all"), required=True)
     evaluate.add_argument("--k", type=_positive_int, help="candidate cap for fixed and adaptive policies")
+    evaluate.add_argument("--record-sampled-logps", action="store_true", default=argparse.SUPPRESS,
+                          help="record exact sampled-token log probabilities for the pinned LFM3 rollout")
     evaluate.add_argument("--recover-snapshot", action="store_true",
                           help="try trusted public grading on changed workspaces after turn, token or loop limits")
 
@@ -273,6 +275,10 @@ def _parser():
                             help="cache sampled-token scores from v2 train pass@1 traces and apply clipped OPD")
     frozen.add_argument("--teacher-precursor", type=Path, default=argparse.SUPPRESS,
                         help="frozen historical starting adapter shared by the shift teachers")
+    frozen.add_argument("--teacher-lineage", type=_domain_path, action="append", default=argparse.SUPPRESS,
+                        help="DOMAIN=MANIFEST proving the shift teacher's output and starting adapter")
+    frozen.add_argument("--require-sampled-logps", action="store_true", default=argparse.SUPPRESS,
+                        help="require sampled-token log probabilities in the cached OPD source run")
     frozen.add_argument("--shift-anchor", type=Path, default=argparse.SUPPRESS,
                         help="frozen adapter onto which to transport the teacher logit shift")
     frozen.add_argument("--advantage-regulation", choices=("raw", "clip", "log"), default=argparse.SUPPRESS,
@@ -358,6 +364,13 @@ def _model_source(args, *, teacher=False):
     return source
 
 
+def _sampled_logps_protocol():
+    from .model import SAMPLED_LOGPS_TRANSFORMERS
+
+    return {"schema_version": 1, "method": "hf_sample_logits_fp32", "transformers": SAMPLED_LOGPS_TRANSFORMERS,
+            "temperature": 1.0, "top_k": 0, "top_p": 1.0}
+
+
 def _load_model(args, source, evidence, *, adapter=None, trainable=False):
     from .model import ModelBackend
 
@@ -368,24 +381,27 @@ def _load_model(args, source, evidence, *, adapter=None, trainable=False):
     started = monotonic()
     constrain_actions = getattr(args, "constrain_actions", False)
     native_tools = getattr(args, "native_tools", False)
+    capture = {"record_sampled_logps": True} if getattr(args, "record_sampled_logps", False) else {}
     backend = ModelBackend(
         source["id"], revision=source["revision"], local_files_only=source["local_files_only"],
         quantize=args.quantization == "4bit", device=args.device,
         enable_thinking=args.enable_thinking, trainable=trainable, constrain_actions=constrain_actions,
-        native_tools=native_tools, adapter_path=adapter["path"] if adapter else None,
+        native_tools=native_tools, adapter_path=adapter["path"] if adapter else None, **capture,
     )
     evidence.append("model_loads", {
         "model": source, "adapter": adapter, "trainable": trainable, "constrain_actions": constrain_actions,
         "native_tools": native_tools, "quantization": args.quantization, "device": args.device,
         "enable_thinking": args.enable_thinking, "seconds": monotonic() - started, "peak_vram_bytes": _cuda_peak(),
+        **capture,
     })
     return backend
 
 
 class MeasuredBackend:
-    def __init__(self, backend):
+    def __init__(self, backend, *, record_sampled_logps=False):
         self.backend = backend
         self.metrics = []
+        self.sampled_logps = [] if record_sampled_logps else None
         self._lock = Lock()
         self._closed = False
         self._in_flight = False
@@ -410,7 +426,15 @@ class MeasuredBackend:
             self.calls += 1
         previous = getattr(self.backend, "last_generation_metrics", None)
         try:
-            return generation(messages, **options)
+            result = generation(messages, **options)
+            if self.sampled_logps is not None:
+                logps = getattr(self.backend, "last_sampled_logps", None)
+                if logps is None or len(logps) != len(result.token_ids):
+                    raise ValueError("Successful generation is missing aligned sampled log probabilities")
+                with self._lock:
+                    if not self._closed:
+                        self.sampled_logps.append((list(result.prompt_ids), list(result.token_ids), list(logps)))
+            return result
         finally:
             metric = getattr(self.backend, "last_generation_metrics", None)
             with self._lock:
@@ -475,7 +499,7 @@ def _episode(backend, fixture, task, args, evidence, *, stream="candidates", fee
     from .sandbox import SandboxError
 
     budget = context["budget"]
-    measured = MeasuredBackend(backend)
+    measured = MeasuredBackend(backend, record_sampled_logps=getattr(args, "record_sampled_logps", False))
     _cuda_peak(reset=True)
     started = monotonic()
     options = {"confirm_commands": True} if getattr(args, "platonic_cache", None) else {}
@@ -506,6 +530,15 @@ def _episode(backend, fixture, task, args, evidence, *, stream="candidates", fee
         "prompt_tokens": prompt_tokens, "turns": turns, "action_turns": len(episode.steps),
         "peak_vram_bytes": max(peaks, default=None), "generation_metrics": metrics,
     }
+    if measured.sampled_logps is not None:
+        if len(measured.sampled_logps) != len(episode.steps):
+            raise ValueError(f"{task.id}: sampled log probabilities do not align with episode turns")
+        captured = []
+        for turn, ((prompt, tokens, logps), step) in enumerate(zip(measured.sampled_logps, episode.steps, strict=True)):
+            if prompt != step.prompt_ids or tokens != step.token_ids:
+                raise ValueError(f"{task.id}: sampled log probabilities do not match turn {turn} token IDs")
+            captured.append({"turn": turn, "token_ids": tokens, "logps": logps})
+        row["sampled_logps"] = captured
     public_started = monotonic()
     deadline = started + budget["max_seconds"] if episode.recovered_snapshot else None
     try:
@@ -595,10 +628,12 @@ def _validate_args(args):
         if cached_opd and args.teacher_routing != "domain":
             raise ValueError("--cached-opd requires fixed domain teacher routing")
         shift_requested = cached_opd == "shift"
-        if any(hasattr(args, option) != shift_requested for option in ("teacher_precursor", "shift_anchor")):
-            raise ValueError("--teacher-precursor and --shift-anchor are both required only for --cached-opd shift")
-        if cached_opd is None and (hasattr(args, "advantage_regulation") or hasattr(args, "prefix_tokens")):
-            raise ValueError("--advantage-regulation and --prefix-tokens require --cached-opd")
+        if any(hasattr(args, option) != shift_requested for option in ("teacher_precursor", "shift_anchor", "teacher_lineage")):
+            raise ValueError("--teacher-precursor, --shift-anchor and --teacher-lineage are required only for --cached-opd shift")
+        if cached_opd is None and any(hasattr(args, name) for name in (
+            "advantage_regulation", "prefix_tokens", "require_sampled_logps",
+        )):
+            raise ValueError("--advantage-regulation, --prefix-tokens and --require-sampled-logps require --cached-opd")
         if cached_opd is not None and not hasattr(args, "advantage_regulation"):
             args.advantage_regulation = "log"
     if args.stage == "onpolicy-distill":
@@ -625,6 +660,13 @@ def _validate_args(args):
                 raise ValueError("--k applies to fixed and adaptive policies")
         elif args.k is None or not 2 <= args.k <= min(MAX_BRANCHES, args.max_tokens, args.max_turns):
             raise ValueError("--k must be at least 2 and within the branch, token and turn caps")
+        if getattr(args, "record_sampled_logps", False):
+            from .model import _sampled_logps_model
+
+            if (args.policy != "pass@1" or args.adapter is None or args.route or args.constrain_actions
+                    or args.native_tools or args.temperature != 1.0 or not _sampled_logps_model(args.model, args.revision)):
+                raise ValueError("--record-sampled-logps requires the pinned LFM3 checkpoint, one --adapter, "
+                                 "--policy pass@1, --temperature 1 and unmasked JSON actions")
 
 
 def _record_tasks(evidence, task_rows):
@@ -651,6 +693,45 @@ def _completed_run(path, *, stages):
             or manifest["stage"] not in stages):
         raise ValueError(f"expected a completed {' or '.join(stages)} run at {path}")
     return path, manifest, hashlib.sha256(manifest_bytes).hexdigest()
+
+
+def _teacher_lineage(items, teachers, precursor, model):
+    manifests = dict(items)
+    if len(manifests) != len(items) or manifests.keys() != teachers.keys():
+        raise ValueError(f"specify one --teacher-lineage DOMAIN=MANIFEST for each teacher: {sorted(teachers)}")
+    lineage = {}
+    for domain, path in manifests.items():
+        path = path.resolve(strict=True)
+        raw = path.read_bytes()
+        manifest = json.loads(raw)
+        if (manifest.get("schema_version") != SCHEMA_VERSION or manifest.get("status") != "complete"
+                or manifest.get("stage") not in LIVE_TRAINING_STAGES | {"specialist", "sft", "offline-distill"}):
+            raise ValueError(f"Teacher lineage for {domain} requires a completed training manifest: {path}")
+        arguments = manifest.get("arguments", {})
+        domain_claims = {value for value in (manifest.get("domain"), arguments.get("domain")) if value is not None}
+        domain_claims.update(task["domain"] for task in manifest.get("tasks", []) if "domain" in task)
+        if domain_claims != {domain}:
+            raise ValueError(f"Teacher lineage for {domain} does not match the manifest's training domain: {path}")
+        recorded_model = manifest.get("model", {})
+        pinned_model = {"id": str(model["id"]), "revision": model["revision"]}
+        if any(recorded_model.get(key) != value for key, value in pinned_model.items()):
+            raise ValueError(f"Teacher lineage for {domain} has a different base checkpoint or revision: {path}")
+
+        identities = {}
+        for role, recorded, actual in (
+            ("endpoint", manifest.get("summary", {}).get("adapter"), teachers[domain]),
+            ("precursor", manifest.get("adapter"), precursor),
+        ):
+            if not isinstance(recorded, dict) or recorded.get("sha256") != actual["sha256"]:
+                raise ValueError(f"Teacher lineage for {domain} has a different {role} adapter SHA-256: {path}")
+            recorded_path = recorded.get("path")
+            available = isinstance(recorded_path, str) and all(
+                (Path(recorded_path) / name).is_file() for name in recorded["sha256"]
+            )
+            identities[role] = {"path": recorded_path, "sha256": recorded["sha256"], "available": available}
+        lineage[domain] = {"path": path, "manifest_sha256": hashlib.sha256(raw).hexdigest(),
+                           "stage": manifest["stage"], "domain": domain, "model": pinned_model, **identities}
+    return lineage
 
 
 def _train_input(args, evidence, model, adapter):
@@ -698,8 +779,20 @@ def _train_input(args, evidence, model, adapter):
     if [row["task_id"] for row in rows] != manifest["task_ids"]:
         raise ValueError("trajectory task IDs differ from the source manifest")
     if cached_opd:
+        from .cached_opd import validate_sampled_logps
         from .data import load_split
+        from .model import _sampled_logps_model
 
+        recorded = "sampled_logps" in manifest or "record_sampled_logps" in rollout_args
+        if recorded and (rollout_args.get("record_sampled_logps") is not True
+                         or _json(manifest.get("sampled_logps")) != _json(_sampled_logps_protocol())
+                         or not _sampled_logps_model(model["id"], model["revision"])):
+            raise ValueError("Invalid sampled log probability provenance in the source manifest")
+        require_sampled = getattr(args, "require_sampled_logps", False)
+        validate_sampled_logps(rows, recorded=recorded, required=require_sampled)
+        provenance["behavior_source"] = "sampled" if recorded else "recomputed"
+        if recorded:
+            provenance["sampled_logps"] = manifest["sampled_logps"]
         train_tasks = {(fixture.id, fixture.domain) for fixture in load_split("train", catalog="v2")}
         if len(set(manifest["task_ids"])) != len(rows) or any(
             (row["task_id"], row["domain"]) not in train_tasks or row["policy"] != "pass@1"
@@ -1135,6 +1228,8 @@ def _training(args, evidence):
             "prefix_tokens": getattr(args, "prefix_tokens", None), "ratio_clip": OPD_RATIO_BOUNDS,
             "max_log_ratio": OPD_MAX_LOG_RATIO, "score_dtype": "float32", "behavior_temperature": 1,
             "student_mode": "eval", "teacher_routing": "domain",
+            "behavior_source": train_spec["training_input"]["behavior_source"],
+            "ratio_diagnostics": {"min_max_log_ratio_cap": OPD_MAX_LOG_RATIO, "kish_ess_weights": "uncapped_max_scaled"},
         }
         if cached_opd == "shift":
             anchor_name, precursor_name = "_cached_opd_anchor", "_cached_opd_precursor"
@@ -1145,6 +1240,8 @@ def _training(args, evidence):
                 shift_anchor={**_adapter_identity(args.shift_anchor), "name": anchor_name},
                 teacher_precursor={**_adapter_identity(args.teacher_precursor), "name": precursor_name},
             )
+            cached_spec["teacher_lineage"] = _teacher_lineage(args.teacher_lineage, teachers,
+                                                              cached_spec["teacher_precursor"], source)
         train_spec["cached_opd"] = cached_spec
     if cross:
         details["cross_teacher"] = {"model": teacher_source, **vars(teacher_options), "trainable": False}
@@ -1170,7 +1267,8 @@ def _training(args, evidence):
     if cached_opd:
         from .cached_opd import prepare_cache
 
-        cached_episodes, cache_stats = prepare_cache(args, evidence, trainer, rows, shift=shift)
+        cached_episodes, cache_stats = prepare_cache(args, evidence, trainer, rows, shift=shift,
+                                                    behavior_source=cached_spec["behavior_source"])
     updates, auxiliary_updates = [], []
     for index in range(args.steps):
         metadata = {}
@@ -1214,9 +1312,13 @@ def _training(args, evidence):
             if cached_opd:
                 samples = cached_episodes[index]
                 metadata = {"teacher": domain, "teacher_routing": "domain", "teacher_reason": "task_domain",
-                            "cache_source_row": index % len(rows), "cached_actions": len(samples)}
+                            "cache_source_row": index % len(rows), "cached_actions": len(samples),
+                            "behavior_source": cached_spec["behavior_source"], "ratio_diagnostics": None}
                 if samples:
-                    metrics = trainer.cached_opd_step(samples, regulation=args.advantage_regulation)
+                    diagnostics = {}
+                    metrics = trainer.cached_opd_step(samples, regulation=args.advantage_regulation,
+                                                      ratio_diagnostics=diagnostics)
+                    metadata["ratio_diagnostics"] = diagnostics
                 else:
                     metrics = None
                     metadata["skip_reason"] = "no_sampled_actions"
@@ -1339,6 +1441,8 @@ def _evaluate(args, evidence):
                     tool_prompt_sha256=_text_sha256(tool_prompt), native_tools=args.native_tools,
                     constrain_actions=args.constrain_actions, public_grading="trusted_host",
                     private_grading="all" if args.grade_all_attempts else "selected")
+    if getattr(args, "record_sampled_logps", False):
+        evidence.update(sampled_logps=_sampled_logps_protocol())
     policy = args.policy if args.stage == "evaluate" else "pass@1"
     policies = ("pass@1", "fixed", "adaptive") if policy == "all" else (policy,)
     results = {policy: [] for policy in policies}
