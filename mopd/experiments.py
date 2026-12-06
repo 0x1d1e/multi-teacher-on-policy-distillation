@@ -257,6 +257,8 @@ def _parser():
     demos.add_argument("--external-actions", type=Path, help="lineage-qualified JSONL from mopd.swe_traces")
     demos.add_argument("--teacher-labels", type=Path, help="GGUF hard-action JSONL from mopd.teacher_labels")
     sft.add_argument("--use-trl-sft", action="store_true", help="use TRL selective log-softmax for action CE")
+    sft.add_argument("--base-kl-weight", type=_nonnegative_float, default=argparse.SUPPRESS,
+                     help="forward KL weight from the native base on the same --references action tokens (default: 0)")
 
     specialists = stage("specialist", "continue SFT on a single domain from an existing adapter")
     _model_options(specialists, adapters=True)
@@ -623,6 +625,8 @@ def _validate_args(args):
         raise ValueError(f"{args.stage} requires --split train")
     if (args.stage in LIVE_TRAINING_STAGES or args.stage in {"specialist", "offline-distill"}) and args.adapter is None:
         raise ValueError(f"{args.stage} requires --adapter")
+    if args.stage == "sft" and getattr(args, "base_kl_weight", 0) and args.references is None:
+        raise ValueError("--base-kl-weight requires --references when positive")
     if args.stage == "offline-distill":
         cached_opd = getattr(args, "cached_opd", None)
         if cached_opd and args.teacher_routing != "domain":
@@ -1172,6 +1176,12 @@ def _training(args, evidence):
     source = _model_source(args)
     adapter_path = getattr(args, "adapter", None)
     adapter = _adapter_identity(adapter_path) if adapter_path else None
+    base_kl_weight = getattr(args, "base_kl_weight", 0)
+    if base_kl_weight and adapter is not None:
+        config = _read_json(adapter["path"] / "adapter_config.json")
+        if (config.get("peft_type") != "LORA" or config.get("bias", "none") != "none"
+                or config.get("init_lora_weights", True) not in (True, False, "gaussian")):
+            raise ValueError("--base-kl-weight requires a starting LoRA adapter that leaves base weights frozen")
     live = args.stage in LIVE_TRAINING_STAGES
     cross = args.stage == "cross-onpolicy"
     cached_opd = getattr(args, "cached_opd", None)
@@ -1210,7 +1220,8 @@ def _training(args, evidence):
         optional = {"debugging"} if args.teacher_routing in {"feedback", "prefix-feedback"} else ()
         teachers = _routes(args.teacher, domains, optional=optional)
     train_spec = {
-        "arguments": {key: value for key, value in vars(args).items() if key != "run_dir"},
+        "arguments": {key: value for key, value in vars(args).items()
+                      if key != "run_dir" and (key != "base_kl_weight" or base_kl_weight)},
         "tasks": evidence.manifest["tasks"], "source_sha256": evidence.manifest["source_sha256"],
         "agent_prompt_sha256": _text_sha256(SYSTEM_PROMPT), "training_input": evidence.manifest.get("training_input"),
         "model": source, "adapter": adapter, "teachers": teachers,
@@ -1218,6 +1229,11 @@ def _training(args, evidence):
         "constrain_actions": getattr(args, "constrain_actions", False),
         "public_grading": "trusted_host" if live else None,
     }
+    if base_kl_weight:
+        train_spec["base_kl"] = {
+            "weight": base_kl_weight, "direction": "forward", "teacher": "native_base",
+            "scope": "same_reference_action_tokens",
+        }
     details = {}
     shift = None
     if cached_opd:
@@ -1328,7 +1344,8 @@ def _training(args, evidence):
                 metrics, metadata = _distill_update(trainer, steps, domain, teachers, args)
             else:
                 actions = [ActionExample.from_text(backend, step["messages"], step["raw_response"]) for step in steps]
-                metrics = trainer.sft_step(actions)
+                metrics = (trainer.sft_step(actions, base_kl_weight=base_kl_weight) if base_kl_weight
+                           else trainer.sft_step(actions))
         applied = metrics is not None
         evidence.append("updates", {"update": index, "task_id": task_id, "domain": domain, "metrics": metrics,
                                     "gradients_computed": applied, "optimizer_step": applied, **metadata})
@@ -1348,6 +1365,11 @@ def _training(args, evidence):
         "training_seconds": sum(metric.seconds for metric in updates),
         "peak_vram_bytes": max((metric.peak_allocated_bytes for metric in updates), default=None),
     }
+    if base_kl_weight:
+        summary["base_kl"] = {
+            "loss": sum(metric.base_kl_loss * metric.target_tokens for metric in updates) / summary["target_tokens"],
+            "teacher_seconds": sum(metric.base_kl_teacher_seconds for metric in updates),
+        }
     if cached_opd:
         summary["cached_opd"] = cache_stats
     if cross:

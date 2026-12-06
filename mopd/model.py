@@ -551,6 +551,25 @@ class ModelBackend:
                 self.model.set_adapter(previous, inference_mode=previous in self._teacher_adapters)
                 self.model.train(was_training)
 
+    @contextmanager
+    def scoring_base(self) -> Iterator[ModelBackend]:
+        """Score the native base in eval mode with this model's adapters disabled."""
+        with self.execution_lock:
+            model = self.model
+            modes = [(module, module.training) for module in model.modules()]
+            # PEFT can re-enable gradients for the active adapter when leaving disable_adapter().
+            grad_flags = [(parameter, parameter.requires_grad) for parameter in model.parameters()]
+            try:
+                model.eval()
+                with model.disable_adapter(), torch.no_grad():
+                    yield self
+            finally:
+                for parameter, requires_grad in grad_flags:
+                    if parameter.requires_grad != requires_grad:
+                        parameter.requires_grad_(requires_grad)
+                for module, training in modes:
+                    module.training = training
+
     def save_adapter(self, output_dir: str | Path) -> None:
         """Save the student's PEFT safetensors and tokenizer for later reload."""
         if not self.trainable:

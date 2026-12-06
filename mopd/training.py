@@ -118,6 +118,12 @@ class StepMetrics:
     aligned_spans: int | None = None
 
 
+@dataclass(frozen=True)
+class BaseKLSFTMetrics(StepMetrics):
+    base_kl_loss: float = 0.0
+    base_kl_teacher_seconds: float = 0.0
+
+
 def action_kl(
     student_logits: torch.Tensor,
     teacher_logits: torch.Tensor,
@@ -175,11 +181,16 @@ class ActionTrainer:
             self.optimizer.add_param_group({"params": self._auxiliary_parameters, "weight_decay": 0.0})
         self._sft_loss = _trl_cross_entropy if use_trl_sft else _cross_entropy
 
-    def sft_step(self, actions: Sequence[ActionExample]) -> StepMetrics:
-        """Minimize CE per target token over explicit prompt and action ID pairs."""
+    def sft_step(self, actions: Sequence[ActionExample], *, base_kl_weight: float = 0.0) -> StepMetrics:
+        """Minimize action CE, optionally with forward KL from the native base on the same tokens."""
+        if not math.isfinite(base_kl_weight) or base_kl_weight < 0:
+            raise ValueError("Base KL weight must be finite and nonnegative")
         weights = [(action, 1.0) for action in actions]
         with self.student.execution_lock:
-            return self._update(weights, sum(len(action.target_ids) for action in actions), self._sft_loss)
+            return self._update(
+                weights, sum(len(action.target_ids) for action in actions), self._sft_loss,
+                base_kl_weight=base_kl_weight,
+            )
 
     def mopd_step(
         self,
@@ -526,6 +537,7 @@ class ActionTrainer:
         auxiliary_backward: Callable[[], None] | None = None,
         auxiliary_diagnostics: dict[str, float | None] | None = None,
         before_step: Callable[[], None] | None = None,
+        base_kl_weight: float = 0.0,
     ) -> StepMetrics:
         if not weighted_actions or normalizer <= 0:
             raise ValueError("An update requires at least one nonempty action")
@@ -541,6 +553,12 @@ class ActionTrainer:
         total_loss = torch.zeros((), device=device, dtype=torch.float32)
         model = self.student.model
         was_training = model.training
+        if base_kl_weight:
+            mixed_modes = [(module, module.training) for module in model.modules() if module.training != was_training]
+            total_base_kl = torch.zeros_like(total_loss)
+            base_teacher_seconds = 0.0
+            base_teacher_events = []
+            stream = torch.cuda.current_stream(device) if cuda else None
         self.optimizer.zero_grad(set_to_none=True)
         model.train(training)
         try:
@@ -549,6 +567,20 @@ class ActionTrainer:
                 for chunk, (inputs, positions, targets) in enumerate(self._chunks(action, device)):
                     if action_teacher is not None:
                         targets = self._teacher_logits(action_teacher, inputs, positions)
+                    if base_kl_weight:
+                        if cuda:
+                            teacher_start = torch.cuda.Event(enable_timing=True)
+                            teacher_end = torch.cuda.Event(enable_timing=True)
+                            teacher_start.record(stream)
+                        else:
+                            teacher_started = perf_counter()
+                        with self.student.scoring_base():
+                            base_logits = self.student.action_logits(inputs, positions)
+                        if cuda:
+                            teacher_end.record(stream)
+                            base_teacher_events.append((teacher_start, teacher_end))
+                        else:
+                            base_teacher_seconds += perf_counter() - teacher_started
                     logits = self.student.action_logits(inputs, positions)
                     if chunk_loss is not None:
                         loss = chunk_loss(index, chunk, logits, targets)
@@ -559,10 +591,17 @@ class ActionTrainer:
                     else:
                         assert loss_fn is not None
                         loss = loss_fn(logits, targets)
+                    if base_kl_weight:
+                        kl = action_kl(logits, base_logits, direction="forward")
+                        total_base_kl += kl.detach()
+                        loss = loss + base_kl_weight * kl
+                        del base_logits, kl
                     loss = loss * (weight / normalizer)
                     loss.backward()
                     total_loss += loss.detach()
                     del logits, targets, loss
+            if base_kl_weight and not torch.stack((total_loss, total_base_kl)).isfinite().all().item():
+                raise ValueError("Base KL SFT encountered a nonfinite loss")
             if chunk_loss is not None and not torch.isfinite(total_loss).item():
                 raise ValueError("Cached OPD encountered a nonfinite student log probability or loss")
             if before_step is not None:
@@ -587,13 +626,16 @@ class ActionTrainer:
         finally:
             self.optimizer.zero_grad(set_to_none=True)
             model.train(was_training)
+            if base_kl_weight:
+                for module, mode in mixed_modes:
+                    module.training = mode
 
         loss_value = total_loss.item()
         if cuda:
             torch.cuda.synchronize(device)
         seconds = perf_counter() - started
         target_tokens = sum(len(action.target_ids) for action, _ in weighted_actions)
-        return StepMetrics(
+        metrics = StepMetrics(
             loss=loss_value,
             gradient_norm=gradient_norm,
             prompt_tokens=sum(len(action.prompt_ids) for action, _ in weighted_actions),
@@ -604,6 +646,14 @@ class ActionTrainer:
             peak_reserved_bytes=torch.cuda.max_memory_reserved(device) if cuda else 0,
             reward_mean=reward_mean,
         )
+        if base_kl_weight:
+            if cuda:
+                base_teacher_seconds = sum(start.elapsed_time(end) for start, end in base_teacher_events) / 1000
+            return BaseKLSFTMetrics(
+                **vars(metrics), base_kl_loss=(total_base_kl / normalizer).item(),
+                base_kl_teacher_seconds=base_teacher_seconds,
+            )
+        return metrics
 
 
 @torch.no_grad()

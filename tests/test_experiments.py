@@ -651,6 +651,131 @@ def test_sft_cli_requires_exactly_one_demo_source(tmp_path, other_source):
 
 
 @pytest.fixture
+def sft_reference_run(tmp_path):
+    path = tmp_path / "references"
+    path.mkdir()
+    rows = [
+        {"task_id": task, "domain": "coding", "verified": True, "episode": {
+            "submitted": True, "public_passed": True,
+            "steps": [{"messages": [MESSAGES[0], {"role": "user", "content": task}],
+                       "raw_response": target, "action": json.loads(target)} for target in targets],
+        }}
+        for task, targets in (("reference-1", ['{"action":"test"}', '{"action":"submit"}']),
+                              ("reference-2", ['{"action":"submit"}']))
+    ]
+    experiments._write_json(path / "manifest.json", {
+        "schema_version": 1, "status": "complete", "stage": "references",
+        "arguments": {"split": "train", "catalog": "v2"}, "source_sha256": {},
+        "task_ids": [row["task_id"] for row in rows],
+    })
+    (path / "references.jsonl").write_text("".join(experiments._json(row) + "\n" for row in rows), encoding="utf-8")
+    return path
+
+
+def test_sft_cli_base_kl_keeps_verified_reference_exposure_and_default_evidence(tmp_path, monkeypatch, sft_reference_run):
+    from peft import LoraConfig, get_peft_model
+
+    class ReferenceBackend(_TinyBackend, model.ModelBackend):
+        pass
+
+    def make_backend(*args, **kwargs):
+        backend = ReferenceBackend(trainable=True)
+        backend.model = get_peft_model(torch.nn.Sequential(backend.model), LoraConfig(
+            r=2, lora_alpha=2, target_modules=["0"], init_lora_weights=False,
+        )).eval()
+        backend.prompt_ids = Mock(side_effect=lambda messages: [3, int(messages[-1]["content"][-1])])
+        backend.action_ids = Mock(side_effect=lambda text, *, append_eos: {
+            '{"action":"test"}': [1, 2, 0], '{"action":"submit"}': [2, 0],
+        }[text])
+        backends.append(backend)
+        return backend
+
+    backends = []
+    load = Mock(side_effect=make_backend)
+    monkeypatch.setattr(model, "ModelBackend", load)
+    manifests, updates = [], []
+    for index, options in enumerate(([], ["--base-kl-weight", "0"], ["--base-kl-weight", "0.1"])):
+        run = tmp_path / f"sft-{index}"
+        args = _args("sft", run) + ["--references", str(sft_reference_run), "--steps", "3", "--chunk-tokens", "2"]
+        assert experiments.main(args + options) == 0
+        assert len(list(experiments._read_rows(run / "model_loads.jsonl"))) == 1
+        manifests.append(experiments._read_json(run / "manifest.json"))
+        updates.append(list(experiments._read_rows(run / "updates.jsonl")))
+
+    assert load.call_count == 3
+    for backend in backends[1:]:
+        assert backend.prompt_ids.call_args_list == backends[0].prompt_ids.call_args_list
+        assert backend.action_ids.call_args_list == backends[0].action_ids.call_args_list
+    for manifest, rows in zip(manifests, updates, strict=True):
+        assert manifest["summary"]["optimizer_steps"] == 3
+        assert manifest["summary"]["target_tokens"] == 12
+        assert [row["task_id"] for row in rows] == ["reference-1", "reference-2", "reference-1"]
+        assert [row["metrics"]["target_tokens"] for row in rows] == [5, 2, 5]
+    control, zero, regularized = manifests
+    assert "base_kl_weight" not in control["arguments"]
+    assert "base_kl" not in control["summary"]
+    assert "base_kl" not in control["train_spec"]
+    assert control["train_spec"] == zero["train_spec"]
+    assert control["train_spec_sha256"] == zero["train_spec_sha256"]
+    for default_row, zero_row in zip(*updates[:2], strict=True):
+        assert "base_kl_loss" not in default_row["metrics"]
+        assert "base_kl_loss" not in zero_row["metrics"]
+        assert default_row["metrics"]["loss"] == zero_row["metrics"]["loss"]
+        assert default_row["metrics"]["gradient_norm"] == zero_row["metrics"]["gradient_norm"]
+    assert regularized["train_spec"]["base_kl"] == {
+        "weight": 0.1, "direction": "forward", "teacher": "native_base", "scope": "same_reference_action_tokens",
+    }
+    assert regularized["train_spec"]["arguments"]["base_kl_weight"] == 0.1
+    assert regularized["train_spec"]["training_input"] == control["train_spec"]["training_input"]
+    assert regularized["summary"]["base_kl"]["loss"] > 0
+    assert regularized["summary"]["base_kl"]["teacher_seconds"] > 0
+    assert all(row["metrics"]["base_kl_loss"] > 0 and row["metrics"]["base_kl_teacher_seconds"] > 0
+               for row in updates[2])
+
+
+@pytest.mark.parametrize(("source", "weight", "code", "message"), [
+    ("--references", "-0.1", 2, "finite nonnegative number"),
+    ("--references", "nan", 2, "finite nonnegative number"),
+    ("--references", "inf", 2, "finite nonnegative number"),
+    ("--external-actions", "0.1", 1, "requires --references"),
+    ("--teacher-labels", "0.1", 1, "requires --references"),
+])
+def test_sft_cli_rejects_unsupported_base_kl_before_loading(tmp_path, monkeypatch, capsys, source, weight, code, message):
+    load = Mock()
+    monkeypatch.setattr(model, "ModelBackend", load)
+    with pytest.raises(SystemExit) as stopped:
+        experiments.main(_args("sft", tmp_path / "sft") + [source, "unused", "--base-kl-weight", weight])
+    assert stopped.value.code == code
+    assert message in capsys.readouterr().err
+    load.assert_not_called()
+
+
+@pytest.mark.parametrize("bad_input", ["unverified", "adapter"])
+def test_sft_cli_base_kl_rejects_invalid_references_or_adapter(tmp_path, monkeypatch, sft_reference_run, bad_input):
+    load = Mock()
+    monkeypatch.setattr(model, "ModelBackend", load)
+    run = tmp_path / "sft"
+    args = ["--references", str(sft_reference_run), "--base-kl-weight", "0.1"]
+    if bad_input == "unverified":
+        trace = sft_reference_run / "references.jsonl"
+        rows = list(experiments._read_rows(trace))
+        rows[-1]["verified"] = False
+        trace.write_text("".join(experiments._json(row) + "\n" for row in rows), encoding="utf-8")
+        message = "unverified trace"
+    else:
+        adapter = tmp_path / "adapter"
+        _save_adapter(adapter)
+        experiments._write_json(adapter / "adapter_config.json", {"peft_type": "LORA", "bias": "all"})
+        args += ["--adapter", str(adapter)]
+        message = "leaves base weights frozen"
+    with pytest.raises(SystemExit) as stopped:
+        experiments.main(_args("sft", run) + args)
+    assert stopped.value.code == 1
+    assert message in experiments._read_json(run / "manifest.json")["error"]
+    load.assert_not_called()
+
+
+@pytest.fixture
 def collect_teacher_labels(tmp_path, monkeypatch):
     fixtures = data.load_split("train", limit=2)
     source = tmp_path / "rollouts"

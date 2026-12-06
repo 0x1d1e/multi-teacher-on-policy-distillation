@@ -94,6 +94,144 @@ class ActionTrainingTests(unittest.TestCase):
         ) / 5
         self._assert_update(loss, lambda: self.trainer.sft_step(self.actions))
 
+    def _attach_lora(self):
+        from peft import LoraConfig, get_peft_model
+
+        config = LoraConfig(r=2, lora_alpha=2, target_modules=["0"], init_lora_weights=False)
+        with torch.random.fork_rng(devices=[]):
+            torch.random.default_generator.manual_seed(5)
+            self.student.model = get_peft_model(torch.nn.Sequential(self.student.model), config).eval()
+        return ActionTrainer(self.student, chunk_tokens=2, max_grad_norm=100.0)
+
+    def test_base_kl_sft_matches_dense_loss_gradient_and_causal_chunks(self):
+        frozen_base = self.student.model
+        trainer = self._attach_lora()
+        model = self.student.model
+        parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
+        base_before = frozen_base.weight.detach().clone()
+        weight = 0.1
+        ce = kl = 0.0
+        for action in self.actions:
+            ids = torch.tensor([*action.prompt_ids, *action.target_ids])
+            with torch.no_grad():
+                teacher_logits = frozen_base(ids).cumsum(dim=0)[len(action.prompt_ids) - 1:-1]
+                teacher_logps = teacher_logits.log_softmax(-1)
+            student_logits = self.student.dense_logits(action)
+            ce += F.cross_entropy(student_logits, torch.tensor(action.target_ids), reduction="sum") / 5
+            kl += (teacher_logps.exp() * (teacher_logps - student_logits.log_softmax(-1))).sum() / 5
+        self.assertGreater(kl.item(), 0.01)
+        expected = ce + weight * kl
+        gradients = torch.autograd.grad(expected, parameters)
+        ce_gradients = torch.autograd.grad(
+            sum(F.cross_entropy(self.student.dense_logits(action), torch.tensor(action.target_ids), reduction="sum")
+                for action in self.actions) / 5,
+            parameters,
+        )
+        self.assertTrue(any(not torch.allclose(ce_grad, grad) for ce_grad, grad in zip(ce_gradients, gradients)))
+
+        forwards = []
+        action_logits = self.student.action_logits
+
+        def record_forward(inputs, positions):
+            logits = action_logits(inputs, positions)
+            forwards.append((inputs.tolist(), positions.tolist(), model.training, torch.is_grad_enabled(),
+                             model.get_model_status().enabled, logits.requires_grad))
+            return logits
+
+        optimizer_step = trainer.optimizer.step
+
+        def check_gradients():
+            for parameter, gradient in zip(parameters, gradients, strict=True):
+                torch.testing.assert_close(parameter.grad, gradient)
+            optimizer_step()
+
+        with (
+            patch.object(self.student, "action_logits", side_effect=record_forward),
+            patch.object(trainer.optimizer, "step", side_effect=check_gradients) as step,
+        ):
+            metrics = trainer.sft_step(self.actions, base_kl_weight=weight)
+
+        self.assertEqual(len(forwards), 6)
+        for pair, (ids, positions) in zip(zip(forwards[::2], forwards[1::2]), [
+            ([[1, 2, 3, 2]], [2, 3]), ([[1, 2, 3, 2, 4]], [4]), ([[2, 3, 1, 2, 1]], [3, 4]),
+        ], strict=True):
+            self.assertEqual(pair, ((ids, positions, False, False, False, False),
+                                    (ids, positions, True, True, True, True)))
+        step.assert_called_once_with()
+        self.assertAlmostEqual(metrics.loss, expected.item(), places=6)
+        self.assertAlmostEqual(metrics.base_kl_loss, kl.item(), places=6)
+        self.assertAlmostEqual(metrics.gradient_norm, torch.cat([grad.flatten() for grad in gradients]).norm().item(),
+                               places=6)
+        self.assertGreater(metrics.base_kl_teacher_seconds, 0.0)
+        self.assertEqual((metrics.prompt_tokens, metrics.target_tokens), (7, 5))
+        self.assertFalse(model.training)
+        self.assertEqual(model.active_adapter, "default")
+        self.assertTrue(model.get_model_status().enabled)
+        self.assertIsNone(frozen_base.weight.grad)
+        torch.testing.assert_close(frozen_base.weight, base_before, rtol=0, atol=0)
+
+    def test_scoring_base_restores_active_frozen_adapter_and_mixed_modes_on_error(self):
+        from peft import LoraConfig
+
+        self._attach_lora()
+        model = self.student.model.train()
+        model.add_adapter("probe", LoraConfig(r=2, lora_alpha=2, target_modules=["0"], inference_mode=True))
+        model.set_adapter("probe", inference_mode=True)
+        model.get_base_model()[0].eval()
+        modes = [module.training for module in model.modules()]
+        grad_flags = [parameter.requires_grad for parameter in model.parameters()]
+        self.assertTrue(any(modes) and not all(modes))
+
+        with self.assertRaisesRegex(RuntimeError, "teacher failure"), self.student.scoring_base():
+            self.assertTrue(all(not module.training for module in model.modules()))
+            self.assertFalse(torch.is_grad_enabled())
+            self.assertFalse(model.get_model_status().enabled)
+            raise RuntimeError("teacher failure")
+
+        self.assertEqual(model.active_adapter, "probe")
+        self.assertTrue(model.get_model_status().enabled)
+        self.assertEqual([module.training for module in model.modules()], modes)
+        self.assertEqual([parameter.requires_grad for parameter in model.parameters()], grad_flags)
+
+    def test_base_kl_sft_skips_nonfinite_loss_or_gradient_and_restores_state(self):
+        for failure in ("loss", "gradient", "teacher error"):
+            with self.subTest(failure=failure):
+                self.student = _Backend(seed=1)
+                trainer = self._attach_lora()
+                model = self.student.model.eval()
+                model.get_base_model()[0].train()
+                modes = [module.training for module in model.modules()]
+                flags = [parameter.requires_grad for parameter in model.parameters()]
+                before = [parameter.detach().clone() for parameter in model.parameters()]
+                action_logits = self.student.action_logits
+
+                def forward(inputs, positions):
+                    logits = action_logits(inputs, positions)
+                    if not torch.is_grad_enabled():
+                        if failure == "teacher error":
+                            raise RuntimeError(failure)
+                        if failure == "loss":
+                            return torch.full_like(logits, float("nan"))
+                    elif failure == "gradient":
+                        logits.register_hook(lambda gradient: torch.full_like(gradient, float("nan")))
+                    return logits
+
+                message = {"loss": "nonfinite loss", "gradient": "non-finite", "teacher error": "teacher error"}[failure]
+                with (
+                    patch.object(self.student, "action_logits", side_effect=forward),
+                    patch.object(trainer.optimizer, "step") as step,
+                    self.assertRaisesRegex(ValueError if failure == "loss" else RuntimeError, message),
+                ):
+                    trainer.sft_step(self.actions, base_kl_weight=0.1)
+                step.assert_not_called()
+                self.assertEqual(model.active_adapter, "default")
+                self.assertTrue(model.get_model_status().enabled)
+                self.assertEqual([module.training for module in model.modules()], modes)
+                self.assertEqual([parameter.requires_grad for parameter in model.parameters()], flags)
+                for parameter, original in zip(model.parameters(), before, strict=True):
+                    self.assertIsNone(parameter.grad)
+                    torch.testing.assert_close(parameter, original, rtol=0, atol=0)
+
     def test_reverse_kl_matches_dense_action_loss_and_gradient(self):
         loss = 0.0
         for action in self.actions:
