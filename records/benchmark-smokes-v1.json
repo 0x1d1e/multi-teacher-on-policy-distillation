@@ -28,8 +28,8 @@
       "base": {"trials": 16, "correct": 15, "failures": {"no_structured_tool_call": 1}},
       "sft": {"trials": 16, "correct": 15, "failures": {"no_structured_tool_call": 1}}
     },
-    "paired": {"base_only": [], "sft_only": [], "identical_greedy_calls": 15},
-    "observation": "Both models answered the same 15 cases correctly and returned prose instead of a tool call on multiple_111. Oracle answers pass the same grader. This fixed sample is too small and too easy for a leaderboard comparison.",
+    "paired": {"base_only": [], "sft_only": [], "identical_function_names_and_arguments": 16, "note": "All 16 calls have identical function names and argument JSON; only server-assigned call IDs differ."},
+    "observation": "Both models answered the same 15 cases correctly and returned prose instead of a tool call on multiple_111, with equivalent reasoning text. Oracle answers pass the same grader. This fixed sample is too small and too easy for a leaderboard comparison.",
     "artifacts": {
       "runner_sha256": "8cd7d7297411fa6df66fc58c4931c67a4a31ed12c8b3cc6cfb55dd00b9116025",
       "plan_sha256": "c3b2491cd162de578150292bff9f96353f8e0591842ee3a3ccc9f9973df7afe9",
