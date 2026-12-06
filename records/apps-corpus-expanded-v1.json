@@ -1,0 +1,27 @@
+{
+  "experiment": "Expanded APPS action-window corpus",
+  "status": "corpus accepted; transfer not demonstrated",
+  "date": "2026-12-06",
+  "source": "APPS train parquet, bounded prefix; rows require an empty starter, absent fn_name, paired string cases, and passing all cases under the pinned replay sandbox.",
+  "counts": {
+    "scanned": 4096,
+    "eligible_before_split": 515,
+    "planned": {"train": 407, "holdout": 102},
+    "attempted": {"train": 375, "holdout": 95},
+    "accepted": {"train": 320, "holdout": 80},
+    "replay_outcomes": {"passed": 400, "stdout_mismatch": 110, "nonzero_exit": 33}
+  },
+  "screening": "Function-interface exclusions (2156), non-string cases (1111), invalid cases JSON (196), nonempty starters (89), over-limit case counts (7), and solution policy exclusions remove rows before replay. Split exclusions cover six internal near-prompt matches.",
+  "prior_result": "The earlier 128-row APPS SFT passed 1/32 matched holdout tasks versus 0/32 for the shared SFT control. A one-task difference on 32 tasks is not evidence of transfer, so this expansion only becomes useful with a matched larger test.",
+  "artifacts_sha256": {
+    "runs/lineage/apps-replay-expand-v1/train.jsonl": "f95f52b27f80e0e3262c89e9d2bd3007398cf31a8353290295de0fa847ded39c",
+    "runs/lineage/apps-replay-expand-v1/holdout.jsonl": "533a3aa5c3a6b96b26108beaa73e774bcb1f0d1f0dca90426424d85ea878494d",
+    "runs/lineage/apps-replay-expand-v1/holdout-cases.jsonl": "17434ec9b29f492e2308cd8b69c6305dc7027d9700bfa735cd2ed8d64fef0eaa",
+    "runs/lineage/apps-replay-expand-v1/summary.json": "49fae9534e484a780f0013e6cc3b97cccb0849e2656cb8ade013c509eff30448"
+  },
+  "gaps": [
+    "Upstream APPS prefix only; no canonical benchmark solutions or unseen cases are covered.",
+    "Security and canary filtering is heuristic.",
+    "410 attempted rows failed replay and remain excluded."
+  ]
+}
