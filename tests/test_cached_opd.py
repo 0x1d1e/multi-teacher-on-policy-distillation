@@ -133,7 +133,8 @@ def test_cached_opd_ratio_diagnostics_use_uncapped_kish_weights():
 @pytest.mark.parametrize("case", [
     "shift", "endpoint", "masked", "temperature", "bad_cache", "captured", "captured_optional", "strict_missing",
     "captured_bad_id", "captured_missing_row", "captured_bad_value", "captured_bad_ordinal", "captured_bad_shape",
-    "captured_bad_cache", "wrong_endpoint", "wrong_precursor", "wrong_model", "missing_lineage", "endpoint_lineage",
+    "captured_bad_prompt", "captured_bad_cache", "bad_target", "bad_rescore", "captured_bad_target",
+    "captured_bad_rescore", "wrong_endpoint", "wrong_precursor", "wrong_model", "missing_lineage", "endpoint_lineage",
 ])
 def test_cached_opd_cli_uses_persisted_exact_scores_before_updates(tmp_path, monkeypatch, case):
     start = _save_adapter(tmp_path / "start", 4)
@@ -199,12 +200,14 @@ def test_cached_opd_cli_uses_persisted_exact_scores_before_updates(tmp_path, mon
         assert rollout_manifest["sampled_logps"] == experiments._sampled_logps_protocol()
         assert recorded[1]["sampled_logps"] == []
         for turn, row in enumerate(recorded[0]["sampled_logps"]):
-            assert row == {"turn": turn, "token_ids": recorded[0]["episode"]["steps"][turn]["token_ids"],
-                           "logps": [-1.25 - token / 4 for token in row["token_ids"]]}
+            step = recorded[0]["episode"]["steps"][turn]
+            assert row == {"turn": turn, "prompt_ids": step["prompt_ids"], "token_ids": step["token_ids"],
+                           "logps": [-1.25 - token / 4 for token in step["token_ids"]]}
     else:
         assert "sampled_logps" not in rollout_manifest and "record_sampled_logps" not in rollout_manifest["arguments"]
         assert all("sampled_logps" not in row for row in recorded)
-    if case.startswith("captured_bad_") and case != "captured_bad_cache":
+    cache_tampering = case.removeprefix("captured_") in {"bad_cache", "bad_target", "bad_rescore"}
+    if case.startswith("captured_bad_") and not cache_tampering:
         truncated_turn = recorded[0]["sampled_logps"][2]
         if case == "captured_bad_id":
             truncated_turn["token_ids"] = [2]
@@ -214,6 +217,12 @@ def test_cached_opd_cli_uses_persisted_exact_scores_before_updates(tmp_path, mon
             truncated_turn["logps"] = []
         if case == "captured_bad_value":
             truncated_turn["logps"] = [0.01]
+        if case == "captured_bad_prompt":
+            step = recorded[0]["episode"]["steps"][2]
+            messages = agent.render_prompt(fixtures[0].to_task())
+            prompt_ids = backends[0].prompt_ids(messages)
+            assert prompt_ids != step["prompt_ids"]
+            step.update(messages=messages, prompt_ids=prompt_ids)
         trace_path.write_text("".join(experiments._json(row) + "\n" for row in recorded), encoding="utf-8")
     if case == "captured_missing_row":
         del recorded[1]["sampled_logps"]
@@ -230,15 +239,24 @@ def test_cached_opd_cli_uses_persisted_exact_scores_before_updates(tmp_path, mon
         train_args.extend(["--teacher-lineage", f"coding={lineage_path}"])
     if (capture and case != "captured_optional") or case == "strict_missing":
         train_args.append("--require-sampled-logps")
-    if case in {"bad_cache", "captured_bad_cache"}:
+    if cache_tampering:
         append = experiments.Evidence.append
 
         def write_bad_score(self, name, row):
             if name == "cached_opd" and row["update"] == 2:
+                action = row["actions"][-1]
                 if case == "bad_cache":
-                    row["actions"][-1]["target_logps"] = [1.0]
+                    action["target_logps"] = [1.0]
+                elif case == "captured_bad_cache":
+                    action["behavior_logps"] = [-1.0]
                 else:
-                    row["actions"][-1]["behavior_logps"] = [-1.0]
+                    field = "target_logps" if case.endswith("bad_target") else "rescored_behavior_logps"
+                    original, = action[field]
+                    tampered = math.nextafter(original, -math.inf)
+                    assert math.isfinite(tampered) and tampered < original <= 0
+                    action[field] = [tampered]
+                    if case == "bad_rescore":
+                        action["behavior_logps"] = [tampered]
             append(self, name, row)
 
         monkeypatch.setattr(experiments.Evidence, "append", write_bad_score)
@@ -251,6 +269,11 @@ def test_cached_opd_cli_uses_persisted_exact_scores_before_updates(tmp_path, mon
         expected_error = {
             "bad_cache": "one finite nonpositive FP32 log probability",
             "captured_bad_cache": "behavior denominator does not match source",
+            "bad_target": "target log probabilities do not match fresh scores",
+            "captured_bad_target": "target log probabilities do not match fresh scores",
+            "bad_rescore": "rescored behavior log probabilities do not match fresh scores",
+            "captured_bad_rescore": "rescored behavior log probabilities do not match fresh scores",
+            "captured_bad_prompt": "turn 2: prompt_ids",
             "captured_bad_id": "Invalid sampled log probability binding",
             "captured_bad_ordinal": "Invalid sampled log probability binding",
             "captured_bad_shape": "one finite nonpositive FP32 log probability",
@@ -262,11 +285,11 @@ def test_cached_opd_cli_uses_persisted_exact_scores_before_updates(tmp_path, mon
             "temperature": "unmasked temperature-1", "masked": "unmasked temperature-1",
         }
         assert expected_error[case] in manifest["error"]
-        if case in {"bad_cache", "captured_bad_cache"}:
-            assert len(backends[-1].forwards) == 12
-            assert all(not gradients for _, gradients, _ in backends[-1].forwards)
+        if cache_tampering:
+            assert len(backends) == 2 and len(backends[1].forwards) == 12
+            assert all(not gradients for _, gradients, _ in backends[1].forwards)
         else:
-            assert len(backends) == 1
+            assert len(backends) == 1 and not (run / "model_loads.jsonl").exists()
         return
 
     assert experiments.main(train_args) == 0

@@ -537,7 +537,7 @@ def _episode(backend, fixture, task, args, evidence, *, stream="candidates", fee
         for turn, ((prompt, tokens, logps), step) in enumerate(zip(measured.sampled_logps, episode.steps, strict=True)):
             if prompt != step.prompt_ids or tokens != step.token_ids:
                 raise ValueError(f"{task.id}: sampled log probabilities do not match turn {turn} token IDs")
-            captured.append({"turn": turn, "token_ids": tokens, "logps": logps})
+            captured.append({"turn": turn, "prompt_ids": prompt, "token_ids": tokens, "logps": logps})
         row["sampled_logps"] = captured
     public_started = monotonic()
     deadline = started + budget["max_seconds"] if episode.recovered_snapshot else None

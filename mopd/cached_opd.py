@@ -12,7 +12,7 @@ from .training import OPD_RATIO_BOUNDS, ActionExample, CachedOPDAction, _validat
 
 
 def validate_sampled_logps(rows, *, recorded: bool, required: bool) -> None:
-    """Bind complete candidate evidence to exact sampled IDs before prefix cuts or model load."""
+    """Bind sampled scores to exact prompt and sampled IDs before prefix cuts or model load."""
     if required and not recorded:
         raise ValueError("--require-sampled-logps requires captured provenance in the rollout manifest")
     for row in rows:
@@ -24,12 +24,15 @@ def validate_sampled_logps(rows, *, recorded: bool, required: bool) -> None:
         if not isinstance(captures, list) or len(captures) != len(steps):
             raise ValueError(f"Sampled log probabilities do not align with turns in {row['task_id']}")
         for turn, (capture, step) in enumerate(zip(captures, steps, strict=True)):
-            tokens = step["token_ids"]
             if (not isinstance(capture, dict) or type(capture.get("turn")) is not int or capture["turn"] != turn
-                    or not isinstance(tokens, list) or any(type(token) is not int or token < 0 for token in tokens)
-                    or capture.get("token_ids") != tokens or any(type(token) is not int for token in capture["token_ids"])
                     or not isinstance(capture.get("logps"), list)):
                 raise ValueError(f"Invalid sampled log probability binding for {row['task_id']} turn {turn}")
+            for field in ("prompt_ids", "token_ids"):
+                ids, captured_ids = step.get(field), capture.get(field)
+                if (not isinstance(ids, list) or not isinstance(captured_ids, list) or ids != captured_ids
+                        or any(type(token) is not int or token < 0 for token in ids)
+                        or any(type(token) is not int for token in captured_ids)):
+                    raise ValueError(f"Invalid sampled log probability binding for {row['task_id']} turn {turn}: {field}")
             _validate_opd_logps(capture["logps"], len(capture["token_ids"]))
 
 
@@ -79,8 +82,8 @@ def _action_binding(turn: int, action: ActionExample) -> dict:
     return {"turn": turn, "prompt_ids": list(action.prompt_ids), "target_ids": list(action.target_ids)}
 
 
-def _load_cache(path, schedule, behavior_source):
-    """Read the exact artifact consumed by training and bind each action to the schedule."""
+def _load_cache(path, schedule, behavior_source, fresh_scores):
+    """Read the training artifact and bind it to the schedule and fresh scores."""
     digest = hashlib.sha256()
     episodes = []
     with path.open("rb") as stream:
@@ -100,8 +103,19 @@ def _load_cache(path, schedule, behavior_source):
                     raise ValueError(f"Cached OPD action does not match update {update}, turn {turn}")
                 cached = CachedOPDAction(action, behavior, target, rescored)
                 cached.validate_scores()
-                expected = prepared.sampled_logps if behavior_source == "sampled" else rescored
-                if behavior != expected:
+                fresh = fresh_scores[rollout.domain, action]
+                expected_rescored = tuple(fresh.behavior_logps)
+                if target != tuple(fresh.target_logps):
+                    raise ValueError(
+                        f"Cached OPD target log probabilities do not match fresh scores at update {update}, turn {turn}"
+                    )
+                if rescored != expected_rescored:
+                    raise ValueError(
+                        f"Cached OPD rescored behavior log probabilities do not match fresh scores "
+                        f"at update {update}, turn {turn}"
+                    )
+                expected_behavior = prepared.sampled_logps if behavior_source == "sampled" else expected_rescored
+                if behavior != expected_behavior:
                     raise ValueError(f"Cached OPD behavior denominator does not match source at update {update}, turn {turn}")
                 actions.append(cached)
             episodes.append(tuple(actions))
@@ -153,7 +167,7 @@ def prepare_cache(args, evidence, trainer, rows, *, shift, behavior_source):
             actions.append({**_action_binding(prepared.turn, prepared.action), "behavior_logps": behavior,
                             "rescored_behavior_logps": cached.behavior_logps, "target_logps": cached.target_logps})
         evidence.append("cached_opd", {**rollout.binding(update, source_row, behavior_source), "actions": actions})
-    episodes, digest = _load_cache(evidence.path / "cached_opd.jsonl", schedule, behavior_source)
+    episodes, digest = _load_cache(evidence.path / "cached_opd.jsonl", schedule, behavior_source, scored)
     passes = {"behavior": chunks, "teacher": chunks}
     if shift is not None:
         passes.update(anchor=chunks, precursor=chunks)
