@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 from time import monotonic
@@ -97,6 +98,7 @@ def main() -> int:
     manifest = {
         "schema_version": 1,
         "stage": "references",
+        "source_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((Path(__file__).resolve().parent.parent / "mopd").glob("*.py"))},
         "status": "complete",
         "arguments": {
             "catalog": args.catalog,
