@@ -18,11 +18,15 @@ from mopd.agent import _unique_fields, render_prompt
 from mopd.cast import (
     ARMS,
     CREDIT_TOKENS,
+    DELTA_FLOOR,
+    ENTROPY_FLOOR,
+    SINGLETON_DELTA,
     credit_advantages,
     credit_step,
     project_teacher_logps,
     score_action,
     validate_logps,
+    visible_byte_boundaries,
 )
 from mopd.data import load_split
 from mopd.experiments import (
@@ -41,7 +45,6 @@ from mopd.training import (
     OPD_RATIO_BOUNDS,
     ActionExample,
     ActionTrainer,
-    _byte_boundaries,
 )
 
 STUDENT_REVISION = "f382538cba9c99c6706a608e91c567c7b530b751"
@@ -49,12 +52,17 @@ TEACHER_REVISION = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
 SCORES = "teacher_scores"
 BEHAVIOR = "behavior_scores"
 PROTOCOL = {
-    "version": 1,
+    "version": 2,
     "alignment": "shared_utf8_byte_boundaries",
+    "added_token_policy": "require_visible_nonspecial_byte_round_trip",
     "terminal_student_eos": "drop",
     "teacher_projection": "uniform_within_span",
     "credit_chunk_tokens": CREDIT_TOKENS,
+    "cast_entropy_floor": ENTROPY_FLOOR,
+    "cast_mean_delta_floor": DELTA_FLOOR,
+    "cast_singleton_delta": SINGLETON_DELTA,
     "behavior_temperature": 1,
+    "behavior_scoring": "teacher_forced_full_softmax_rescore_of_unmasked_rollout_policy",
     "quantization": "nf4_bf16",
     "enable_thinking": False,
     "anchor_coefficient": 0,
@@ -88,13 +96,14 @@ def _tokenizer_policy(source, model_type, *, student=False):
     if config.model_type != model_type:
         raise ValueError(f"Expected {model_type} at {path}, got {config.model_type}")
     tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, trust_remote_code=False)
-    eos_ids = set()
     if student:
         generation = GenerationConfig.from_pretrained(path, local_files_only=True)
-        eos = generation.eos_token_id
-        eos_ids = {tokenizer.get_added_vocab().get("<|im_end|>"), tokenizer.eos_token_id}
-        eos_ids.update(eos if isinstance(eos, list) else [eos])
-        eos_ids.discard(None)
+    else:
+        generation = GenerationConfig.from_model_config(config)
+    eos = generation.eos_token_id
+    eos_ids = {tokenizer.get_added_vocab().get("<|im_end|>"), tokenizer.eos_token_id}
+    eos_ids.update(eos if isinstance(eos, list) else [eos])
+    eos_ids.discard(None)
     return TokenizerPolicy(tokenizer=tokenizer, vocab_size=config.get_text_config().vocab_size, eos_ids=eos_ids)
 
 
@@ -145,17 +154,20 @@ def _alignment(student, teacher, messages, sampled_ids, text):
     if student.eos_ids.intersection(target_ids):
         return {"exclusion": "internal_student_eos"}
     try:
-        student_bytes, student_boundaries = _byte_boundaries(student.tokenizer, target_ids)
+        student_bytes, student_boundaries = visible_byte_boundaries(student.tokenizer, target_ids)
     except ValueError as error:
         return {"exclusion": f"student_bytes: {error}"}
-    if not student_bytes or student_bytes != text.encode("utf-8"):
+    student_text = student.tokenizer.decode(target_ids, skip_special_tokens=False, clean_up_tokenization_spaces=False)
+    if not student_bytes or student_bytes != text.encode("utf-8") or student_text != text:
         return {"exclusion": "student_action_bytes_differ_from_decoded_text"}
 
     teacher_ids = teacher.tokenizer.encode(text, add_special_tokens=False)
     if not _valid_ids(teacher_ids, teacher.vocab_size):
         raise ValueError("Teacher tokenizer emitted out-of-vocabulary action IDs")
+    if teacher.eos_ids.intersection(teacher_ids):
+        return {"exclusion": "teacher_eos"}
     try:
-        teacher_bytes, teacher_boundaries = _byte_boundaries(teacher.tokenizer, teacher_ids)
+        teacher_bytes, teacher_boundaries = visible_byte_boundaries(teacher.tokenizer, teacher_ids)
     except ValueError as error:
         return {"exclusion": f"teacher_bytes: {error}"}
     teacher_text = teacher.tokenizer.decode(teacher_ids, skip_special_tokens=False, clean_up_tokenization_spaces=False)
@@ -284,6 +296,7 @@ def _student_example(action):
 
 
 def _behavior_scores(args, evidence, student, episodes):
+    # Teacher-forced BF16 forwards can differ numerically from cached generation.
     behavior = []
     for row in episodes:
         action_scores = []

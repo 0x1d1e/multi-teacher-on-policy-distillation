@@ -7,11 +7,20 @@ from types import SimpleNamespace
 import pytest
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
+from tokenizers import AddedToken, Tokenizer
 from tokenizers.decoders import ByteLevel
+from tokenizers.models import BPE
+from tokenizers.pre_tokenizers import ByteLevel as ByteLevelPreTokenizer
+from transformers import PreTrainedTokenizerFast
 
 from mopd import agent, experiments, model
-from mopd.cast import credit_advantages, project_teacher_logps, score_action
-from mopd.training import ActionExample
+from mopd.cast import (
+    credit_advantages,
+    project_teacher_logps,
+    score_action,
+    visible_byte_boundaries,
+)
+from mopd.training import ActionExample, _byte_boundaries
 from scripts import pmopd_cast as cli
 
 
@@ -39,6 +48,34 @@ def test_cast_credit_equal_weights_entropy_and_local_variation():
     teacher = [-1.0, -1.0, -5.0, -5.0, -5.0, -5.0, -99.0]
     cast = credit_advantages(teacher, [*behavior, -101.0], [1.0] * 7, "cast")
     assert cast == pytest.approx([28 / 9, 7 / 9, 7 / 9, 28 / 9, 28 / 9, 28 / 9, 2.0])
+
+
+def test_cast_credit_applies_the_intentional_entropy_floor():
+    assert cli.PROTOCOL["cast_entropy_floor"] == 1e-8
+    credit = credit_advantages([-1.0] * 3, [-2.0] * 3, [0.0, 5e-9, 2e-8], "cast")
+    assert credit == pytest.approx([0.75, 0.75, 1.5])
+
+
+def test_visible_added_bytes_keep_utf8_safe_boundaries_and_reject_special_ids():
+    raw = Tokenizer(BPE(vocab={"Ã": 0, "©": 1, "x": 2}, merges=[]))
+    raw.pre_tokenizer = ByteLevelPreTokenizer(add_prefix_space=False)
+    raw.decoder = ByteLevel()
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=raw)
+    tokenizer.add_tokens([AddedToken("漢")])
+    tokenizer.backend_tokenizer.add_special_tokens([AddedToken("<hidden>", special=True)])
+    text = "é漢x"
+    ids = tokenizer.encode(text, add_special_tokens=False)
+    assert ids[:2] == [0, 1] and tokenizer.get_added_vocab()["漢"] in ids
+    assert tokenizer.decode(ids, skip_special_tokens=False) == text
+    assert visible_byte_boundaries(tokenizer, ids) == (text.encode("utf-8"), {2: 2, 5: 3, 6: 4})
+    with pytest.raises(ValueError, match="without added or special tokens"):
+        _byte_boundaries(tokenizer, ids)
+    with pytest.raises(ValueError, match="invalid UTF-8"):
+        visible_byte_boundaries(tokenizer, ids[1:])
+    hidden = tokenizer.get_added_vocab()["<hidden>"]
+    assert hidden not in tokenizer.all_special_ids
+    with pytest.raises(ValueError, match="nonspecial"):
+        visible_byte_boundaries(tokenizer, [*ids, hidden])
 
 
 class _ByteTokenizer:

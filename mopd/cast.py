@@ -8,10 +8,44 @@ from types import SimpleNamespace
 
 import torch
 
-from .training import ActionTrainer, _cached_opd_loss, _selected_logps
+from .training import ActionTrainer, _byte_boundaries, _cached_opd_loss, _selected_logps
 
 CREDIT_TOKENS = 6
+ENTROPY_FLOOR = 1e-8
+DELTA_FLOOR = 0.1
+SINGLETON_DELTA = 0.0
 ARMS = ("uniform", "cast")
+
+
+def visible_byte_boundaries(tokenizer, token_ids):
+    """Map visible added token text to ByteLevel pieces before checking boundaries."""
+    added_ids = set(tokenizer.get_added_vocab().values()).intersection(token_ids)
+    if not added_ids:
+        return _byte_boundaries(tokenizer, token_ids)
+
+    from transformers.convert_slow_tokenizer import bytes_to_unicode
+
+    byte_encoder = bytes_to_unicode()
+    added_tokens = getattr(tokenizer, "added_tokens_decoder", {})
+    added_pieces = {}
+    for token_id in added_ids:
+        token = added_tokens.get(token_id)
+        if token is None or not token.content or token.special or token_id in tokenizer.all_special_ids:
+            raise ValueError("Byte alignment requires visible nonspecial added tokens")
+        added_pieces[token_id] = "".join(byte_encoder[byte] for byte in token.content.encode("utf-8"))
+
+    def convert_pieces(ids):
+        pieces = tokenizer.convert_ids_to_tokens(ids)
+        return [added_pieces.get(token_id, piece) for token_id, piece in zip(ids, pieces, strict=True)]
+
+    # Reuse the legacy decoder with literal added text represented in its byte alphabet.
+    byte_view = SimpleNamespace(
+        backend_tokenizer=getattr(tokenizer, "backend_tokenizer", None),
+        get_added_vocab=dict,
+        all_special_ids=tokenizer.all_special_ids,
+        convert_ids_to_tokens=convert_pieces,
+    )
+    return _byte_boundaries(byte_view, token_ids)
 
 
 def validate_logps(logps, count):
@@ -49,9 +83,9 @@ def credit_advantages(projected, behavior, entropy, arm):
         if differences:
             delta = [differences[0], *((left + right) / 2 for left, right in pairwise(differences)), differences[-1]]
         else:
-            delta = [0.0]
-        floor = max(math.fsum(delta) / len(delta), 0.1)
-        weights = [max(h, 1e-8) / (d + floor) for h, d in zip(entropy[start:stop], delta, strict=True)]
+            delta = [SINGLETON_DELTA]
+        floor = max(math.fsum(delta) / len(delta), DELTA_FLOOR)
+        weights = [max(h, ENTROPY_FLOOR) / (d + floor) for h, d in zip(entropy[start:stop], delta, strict=True)]
         total = math.fsum(weights)
         advantages.extend(advantage * (weight / total) for weight in weights)
     return advantages
