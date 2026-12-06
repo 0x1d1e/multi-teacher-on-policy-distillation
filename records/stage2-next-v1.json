@@ -66,6 +66,22 @@
         "losses": 0,
         "exact_p": 1.0
       }
+    },
+    "sft-mix-basekl-lr5e5-adaptive2": {
+      "manifest_sha256": "44aab8fa97a6727e1a823208287bb9a527d6adf3dc46d4a73b3424f1fea152e9",
+      "results_sha256": "64f2610cd96cba5ad7e6965d563fdedea8527f0757511a504be79ef33625e4a1",
+      "public_pass": 20,
+      "private_pass": 15,
+      "budget_exhausted_tasks": 2,
+      "wall_seconds": 1291.4,
+      "by_domain_private": {
+        "coding": 11,
+        "commands": 3,
+        "debugging": 1
+      },
+      "policy": "adaptive",
+      "k": 2,
+      "temperature": 0.0
     }
   }
 }

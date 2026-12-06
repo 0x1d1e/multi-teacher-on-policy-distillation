@@ -405,4 +405,5 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `base-kl-s37` greedy adaptive | `adaptive` (`k=2`, `t=0`) | 16/48 | **16/48** | 15/20 | 1/16 | 0/12 |
 | `sft-mix-basekl-lr5e5` (288 refs) | `pass@1` (`t=0`) | **18/48** | **13/48** | 10/20 | 0/16 | 3/12 |
+| `sft-mix-basekl-lr5e5` (288 refs) | `adaptive` (`k=2`, `t=0`) | **20/48** | 15/48 | 11/20 | 1/16 | 3/12 |
 | `rl-v2-rloo-s37` (5/36 steps) | `pass@1` (`t=0`) | 12/48 | 11/48 | 7/20 | 0/16 | 4/12 |
