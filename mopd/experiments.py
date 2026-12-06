@@ -258,7 +258,8 @@ def _parser():
     demos.add_argument("--teacher-labels", type=Path, help="GGUF hard-action JSONL from mopd.teacher_labels")
     sft.add_argument("--use-trl-sft", action="store_true", help="use TRL selective log-softmax for action CE")
     sft.add_argument("--base-kl-weight", type=_nonnegative_float, default=argparse.SUPPRESS,
-                     help="forward KL weight from the native base on the same --references action tokens (default: 0)")
+                     help="forward KL weight from the native base on the same reference action tokens (default: 0). "
+                          "Positive weights require --references and fresh LoRA (omit --adapter).")
 
     specialists = stage("specialist", "continue SFT on a single domain from an existing adapter")
     _model_options(specialists, adapters=True)
@@ -625,8 +626,11 @@ def _validate_args(args):
         raise ValueError(f"{args.stage} requires --split train")
     if (args.stage in LIVE_TRAINING_STAGES or args.stage in {"specialist", "offline-distill"}) and args.adapter is None:
         raise ValueError(f"{args.stage} requires --adapter")
-    if args.stage == "sft" and getattr(args, "base_kl_weight", 0) and args.references is None:
-        raise ValueError("--base-kl-weight requires --references when positive")
+    if args.stage == "sft" and getattr(args, "base_kl_weight", 0):
+        if args.adapter is not None:
+            raise ValueError("--base-kl-weight requires fresh LoRA when positive (omit --adapter)")
+        if args.references is None:
+            raise ValueError("--base-kl-weight requires --references when positive")
     if args.stage == "offline-distill":
         cached_opd = getattr(args, "cached_opd", None)
         if cached_opd and args.teacher_routing != "domain":
@@ -1177,11 +1181,6 @@ def _training(args, evidence):
     adapter_path = getattr(args, "adapter", None)
     adapter = _adapter_identity(adapter_path) if adapter_path else None
     base_kl_weight = getattr(args, "base_kl_weight", 0)
-    if base_kl_weight and adapter is not None:
-        config = _read_json(adapter["path"] / "adapter_config.json")
-        if (config.get("peft_type") != "LORA" or config.get("bias", "none") != "none"
-                or config.get("init_lora_weights", True) not in (True, False, "gaussian")):
-            raise ValueError("--base-kl-weight requires a starting LoRA adapter that leaves base weights frozen")
     live = args.stage in LIVE_TRAINING_STAGES
     cross = args.stage == "cross-onpolicy"
     cached_opd = getattr(args, "cached_opd", None)

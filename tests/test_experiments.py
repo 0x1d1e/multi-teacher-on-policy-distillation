@@ -619,8 +619,12 @@ def test_external_input_rejects_inconsistent_smith_lineage(tmp_path, scope, fiel
         experiments._external_input(SimpleNamespace(external_actions=path, steps=1), {})
 
 
-@pytest.mark.parametrize("resume", [False, True])
-def test_sft_cli_optionally_loads_starting_adapter(tmp_path, monkeypatch, resume):
+@pytest.mark.parametrize(("resume", "options"), [
+    pytest.param(False, [], id="fresh"),
+    pytest.param(True, [], id="starting-adapter"),
+    pytest.param(True, ["--base-kl-weight", "0"], id="starting-adapter-zero-kl"),
+])
+def test_sft_cli_optionally_loads_starting_adapter(tmp_path, monkeypatch, resume, options):
     adapter = tmp_path / "start"
     _save_adapter(adapter)
     run = tmp_path / "sft"
@@ -632,10 +636,12 @@ def test_sft_cli_optionally_loads_starting_adapter(tmp_path, monkeypatch, resume
     load = Mock(return_value=backend)
     monkeypatch.setattr(model, "ModelBackend", load)
     metrics = training.StepMetrics(1.0, 1.0, 1, 2, 1.0, 2.0, 0, 0)
-    monkeypatch.setattr(training, "ActionTrainer", Mock(return_value=Mock(sft_step=Mock(return_value=metrics))))
-    assert experiments.main(args) == 0
+    trainer = Mock(sft_step=Mock(return_value=metrics))
+    monkeypatch.setattr(training, "ActionTrainer", Mock(return_value=trainer))
+    assert experiments.main(args + options) == 0
     assert load.call_args.kwargs["adapter_path"] == (adapter if resume else None)
     assert load.call_args.kwargs["trainable"] is True
+    trainer.sft_step.assert_called_once_with([training.ActionExample([3], [1, 0])])
 
 
 @pytest.mark.parametrize("other_source", ["--references", "--external-actions", None])
@@ -703,6 +709,7 @@ def test_sft_cli_base_kl_keeps_verified_reference_exposure_and_default_evidence(
         updates.append(list(experiments._read_rows(run / "updates.jsonl")))
 
     assert load.call_count == 3
+    assert all(backend_load.kwargs["adapter_path"] is None for backend_load in load.call_args_list)
     for backend in backends[1:]:
         assert backend.prompt_ids.call_args_list == backends[0].prompt_ids.call_args_list
         assert backend.action_ids.call_args_list == backends[0].action_ids.call_args_list
@@ -750,28 +757,33 @@ def test_sft_cli_rejects_unsupported_base_kl_before_loading(tmp_path, monkeypatc
     load.assert_not_called()
 
 
-@pytest.mark.parametrize("bad_input", ["unverified", "adapter"])
-def test_sft_cli_base_kl_rejects_invalid_references_or_adapter(tmp_path, monkeypatch, sft_reference_run, bad_input):
+def test_sft_cli_base_kl_rejects_unverified_references(tmp_path, monkeypatch, sft_reference_run):
     load = Mock()
     monkeypatch.setattr(model, "ModelBackend", load)
     run = tmp_path / "sft"
+    trace = sft_reference_run / "references.jsonl"
+    rows = list(experiments._read_rows(trace))
+    rows[-1]["verified"] = False
+    trace.write_text("".join(experiments._json(row) + "\n" for row in rows), encoding="utf-8")
     args = ["--references", str(sft_reference_run), "--base-kl-weight", "0.1"]
-    if bad_input == "unverified":
-        trace = sft_reference_run / "references.jsonl"
-        rows = list(experiments._read_rows(trace))
-        rows[-1]["verified"] = False
-        trace.write_text("".join(experiments._json(row) + "\n" for row in rows), encoding="utf-8")
-        message = "unverified trace"
-    else:
-        adapter = tmp_path / "adapter"
-        _save_adapter(adapter)
-        experiments._write_json(adapter / "adapter_config.json", {"peft_type": "LORA", "bias": "all"})
-        args += ["--adapter", str(adapter)]
-        message = "leaves base weights frozen"
     with pytest.raises(SystemExit) as stopped:
         experiments.main(_args("sft", run) + args)
     assert stopped.value.code == 1
-    assert message in experiments._read_json(run / "manifest.json")["error"]
+    assert "unverified trace" in experiments._read_json(run / "manifest.json")["error"]
+    load.assert_not_called()
+
+
+def test_sft_cli_base_kl_rejects_starting_adapter_before_loading(tmp_path, monkeypatch, capsys, sft_reference_run):
+    load, adapter_identity = Mock(), Mock()
+    monkeypatch.setattr(model, "ModelBackend", load)
+    monkeypatch.setattr(experiments, "_adapter_identity", adapter_identity)
+    run = tmp_path / "sft"
+    args = _args("sft", run, tmp_path / "unused-adapter")
+    with pytest.raises(SystemExit) as stopped:
+        experiments.main(args + ["--references", str(sft_reference_run), "--base-kl-weight", "0.1"])
+    assert stopped.value.code == 1
+    assert "--base-kl-weight requires fresh LoRA when positive (omit --adapter)" in capsys.readouterr().err
+    adapter_identity.assert_not_called()
     load.assert_not_called()
 
 
