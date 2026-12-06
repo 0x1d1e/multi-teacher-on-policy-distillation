@@ -1,107 +1,151 @@
-# MOPD for local coding agents
+<div align="center">
 
-Train a small coding agent with multi-domain on-policy distillation (MOPD) and test whether it needs fewer retries. The local experiments use executable Python fixtures for coding, debugging, and command-line work. The target is one RTX 5070 Ti with 16 GB VRAM and a 12-CPU allocation. The [evaluation protocol](protocol.md) defines the controls and evidence needed for a comparison.
+<img src="docs/assets/banner.svg" alt="MOPD Local Coding Agent" width="100%" />
 
-The pilot results record completed dev runs, training costs, the five graded HumanEval+ runs, and three single-task Harbor CPU smokes, with commands and evidence paths. [Pilot results](pilot-results.md)
+<p>
+  <a href="#live-results"><img src="https://img.shields.io/badge/v2%20dev%20Best-19%2F48%20(39.6%25)-10b981?style=for-the-badge" alt="Best Score"></a>
+  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/Hardware-1×%20RTX%205070%20Ti%2016GB-38bdf8?style=for-the-badge" alt="Hardware"></a>
+  <a href="https://github.com/niko1221/strata"><img src="https://img.shields.io/badge/Teacher-Qwen4--35B--A3B%20via%20Strata-a855f7?style=for-the-badge" alt="Teacher"></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/Pytest-112%2B%20Passing-22c55e?style=for-the-badge" alt="Tests"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.12%20·%20uv-3b82f6?style=for-the-badge" alt="Python"></a>
+</p>
 
-The original Liquid AI notebook is retained as a reference. It demonstrates multi-teacher LoRA distillation for grounded QA and tool calling. The CLI uses its own action-level trainer and Docker workspaces for coding episodes. [Local notebook](lfm3_mopd_with_trl.ipynb) · [Upstream notebook](https://github.com/Liquid4All/cookbook/blob/main/finetuning/notebooks/lfm3_mopd_with_trl.ipynb)
+<p>
+  <a href="#-explain-like-im-new"><strong>Explain Like I'm New</strong></a> ·
+  <a href="#-live-results"><strong>Live Results</strong></a> ·
+  <a href="#-how-the-pipeline-works"><strong>Architecture</strong></a> ·
+  <a href="#-5-minute-quickstart"><strong>Quickstart</strong></a> ·
+  <a href="docs/CONCEPTS.md"><strong>Visual Concepts Guide</strong></a> ·
+  <a href="docs/ARCHITECTURE.md"><strong>Deep Dive</strong></a>
+</p>
 
-## Setup and pilot
+</div>
 
-Use Linux, Python 3.12, `uv`, and a CUDA driver with native BF16 support. Local fixture runs require a reachable Docker Unix socket and a trusted local Linux image with Python and `/bin/sh`. The default is `python:3.12-slim`. For comparisons, set `MOPD_SANDBOX_IMAGE` to a locally available immutable image reference and record the digest.
+---
 
+## 💡 Explain Like I'm New
+
+**Big coding AIs are smart, slow, and expensive. Tiny coding AIs are fast and run on your own PC — but make silly mistakes.**
+
+This project solves that gap on **one consumer 16 GB GPU (RTX 5070 Ti)** by running an automated apprenticeship:
+
+1. **The Giant Teacher (`Qwen4-35B-A3B`)** solves real coding, debugging, and Linux command-line tasks inside isolated Docker containers — running locally at **111 tokens/sec** using [Strata](https://github.com/niko1221/strata) MoE expert offloading.
+2. **The Tiny Student (`LFM3-1.7B`)** is **20× smaller** (fits in ~2.5 GB VRAM!). It learns from the teacher's verified solutions while anchored with a **Base-KL leash** so it never forgets how to code.
+3. **Practice Under Real Tests (On-Policy RL & Distillation):** Instead of only memorizing teacher answers, the student writes code in real Docker sandboxes, runs `pytest`, sees its own tracebacks, and gets rewarded with **DAPO-RLOO** or corrected token-by-token by the teacher (**CAST**).
+4. **Think Twice Before Answering (`Adaptive k=2`):** At test time, if the student's first patch fails the public smoke test, it reads the error message and tries a second fix under the same strict time and token cap.
+
+> **New to terms like MOPD, Base-KL, CAST, DAPO, GRESO, or StraTA?** Read the beginner-friendly [**Visual Concepts Guide (`docs/CONCEPTS.md`)**](docs/CONCEPTS.md) — every concept is explained in plain English with diagrams.
+
+---
+
+## 📊 Live Results
+
+<div align="center">
+  <img src="docs/assets/results_chart.svg" alt="Benchmark Results" width="100%" />
+</div>
+
+### Local Coding Agent (`v2 dev` · 48 Docker-Graded Tasks)
+
+All student runs use the pinned `LiquidAI/LFM3-1.7B` checkpoint (`4-bit` CUDA, `seed=37`, greedy `t=0`) under matched per-task token, turn, and wall-time caps:
+
+| Stage & Checkpoint | Inference Policy | Public Pass | Private Pass | Coding (20) | Commands (12) | Debugging (16) | Record |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| Stage 2 Base SFT (`sft-s37`) | `pass@1` (8t / 45s) | 13/48 | 11/48 (22.9%) | 7 | 4 | 0 | [stage2-budget-v1](records/stage2-budget-v1.json) |
+| Stage 2 Base SFT (`sft-s37`) | `adaptive k=2` (16t / 90s) | 15/48 | 14/48 (29.2%) | 9 | 4 | 1 | [stage2-budget-v1](records/stage2-budget-v1.json) |
+| Stage 2 Mix + Base-KL (`lr=5e-5`) | `pass@1` (8t / 45s) | 18/48 | 13/48 (27.1%) | 10 | 3 | 0 | [stage2-next-v1](records/stage2-next-v1.json) |
+| Stage 2 Mix + Base-KL (`lr=5e-5`) | `adaptive k=2` (16t / 90s) | 20/48 | 15/48 (31.3%) | 11 | 3 | 1 | [stage2-next-v1](records/stage2-next-v1.json) |
+| Stage 2 Base-KL v2 (`base-kl-s37`) | `adaptive k=2` (16t / 90s) | 16/48 | 16/48 (33.3%) | 15 | 0 | 1 | [stage2-next-v1](records/stage2-next-v1.json) |
+| **Stage 3 Qwen4-35B SFT (`base_kl=0.1`)** | **`pass@1` (8t / 45s)** | **18/48** | **17/48 (35.4%)** | **11** | **6** | **0** | **[stage3-strata-v1](records/stage3-strata-v1.json)** |
+| **Stage 3 Qwen4-35B SFT (`base_kl=0.1`)** | **`adaptive k=2` (16t / 90s)** | **20/48** | **19/48 (39.6%)** | **13** | **6** | **0** | **[stage3-strata-v1](records/stage3-strata-v1.json)** |
+
+> **Key Takeaway:** Distilling **199** verified `Qwen4-35B-A3B` trajectories with `base_kl=0.1` + `lr=5e-5` (only **585s** and **3.02 GiB** VRAM) jumped `pass@1` by **+6 tasks** (`11 → 17/48`) and `adaptive k=2` to **19/48 (39.6%)**. `Coding` is at **65%** and `Commands` at **50%**, while `Debugging` remains **0/16** due to multi-turn exposure bias — our active target for **Stage 4 DAPO-RLOO + GRESO** and **Offline Qwen4 CAST**.
+
+### HumanEval+ Comparator Ladder (164 Pinned Prompts · Offline EvalPlus 0.3.1)
+
+| Model | Quantization | Greedy `pass@1` | Score | Role |
+| :--- | :--- | :---: | :---: | :--- |
+| `LiquidAI/LFM3-1.7B` (frozen base) | `Q8_0` | 69 / 164 | 42.1% | Untrained student baseline |
+| `LiquidAI/LFM3-1.7B` (merged SFT) | `Q8_0` | **98 / 164** | **59.8%** | **+29 tasks** from local SFT |
+| `Qwen/Qwen3.5-4B` | `Q8_0` | 126 / 164 | 76.8% | Mid-size comparator & cross-teacher |
+| `Qwen/Qwen3.5-9B` | `Q4_K_M` | 133 / 164 | 81.1% | Larger dense comparator |
+| `Qwen/Qwen4-35B-A3B` | `Q4_K_M` | 143 / 164 | 87.2% | Fast MoE teacher (Strata) |
+
+Full tables, bootstrap intervals, LiveCodeBench v6, and Harbor smokes live in [**`pilot-results.md`**](pilot-results.md) and [**`pmopd-results.md`**](pmopd-results.md).
+
+---
+
+## 🏗️ How the Pipeline Works
+
+```mermaid
+flowchart LR
+    T["🧠 Qwen4-35B-A3B Teacher<br/>Strata MoE · 111 tok/s<br/>193/240 v2 · 40/48 v1"] -->|199 verified traces| SFT["📚 Stage 3: Base-KL SFT<br/>LFM3-1.7B 4-bit LoRA<br/>3.02 GiB VRAM · 585s"]
+    SFT -->|17/48 pass@1| RL["⚡ Stage 4: DAPO-RLOO + GRESO<br/>Clip-Higher 0.20/0.28 · Dynamic Sampling<br/>Unnormalized LOO · Streak Skip"]
+    SFT -.->|STRATA_LOGPOS FP32| CAST["🎯 Offline Qwen4 CAST<br/>UTF-8 Byte-Span Alignment<br/>Cross-Tokenizer Credit"]
+    RL --> INF["🔄 Adaptive k=2 Inference<br/>Docker Sandbox · Public Smoke Feedback<br/>19/48 Private (39.6%)"]
+    CAST -.-> INF
+    PI["🛠️ Pi Repair Miner<br/>1,215 local fail→fix traces<br/>0 secrets · holdout excluded"] -.-> SFT
+```
+
+---
+
+## 🚀 5-Minute Quickstart
+
+### Prerequisites
+- **OS & Python:** Linux, Python `3.12`, [`uv`](https://docs.astral.sh/uv/)
+- **GPU:** NVIDIA CUDA GPU with native BF16 (developed on **1× RTX 5070 Ti 16 GB**, 12 CPU cores)
+- **Sandbox:** Running Docker daemon + `python:3.12-slim` image
+
+### 1. Install & Verify
 ```bash
 uv sync --locked --python 3.12
 docker pull python:3.12-slim
-uv run --locked mopd-experiment --help
+uv run --locked pytest -q
 ```
 
-Start with a CPU reference replay and a small LFM3 development run. The values below are pilot examples. Each stage creates a new evidence directory. Use a fresh `--run-dir` for retries.
-
+### 2. Run a Fast CPU Reference Smoke + Student Baseline
 ```bash
-uv run --locked mopd-experiment references --run-dir runs/reference-smoke \
-  --split train --limit 3 --seed 42 --max-tokens 1024 --max-turns 12 \
-  --max-seconds 180
+# Replay 3 local Docker tasks to verify sandbox integrity
+uv run --locked mopd-experiment references --run-dir runs/reference-smoke   --split train --limit 3 --seed 42 --max-tokens 1024 --max-turns 12 --max-seconds 180
 
+# Pin the student model
 model=LiquidAI/LFM3-1.7B
 revision=f382538cba9c99c6706a608e91c567c7b530b751
 
-uv run --locked mopd-experiment baseline --run-dir runs/lfm-dev-base \
-  --model "$model" --revision "$revision" --device cuda:0 --quantization 4bit \
-  --split dev --limit 3 --seed 42 --max-tokens 1024 --max-turns 12 \
-  --max-seconds 180 --temperature 0.2
+# Evaluate frozen baseline vs pass@1 / fixed / adaptive policies
+uv run --locked mopd-experiment evaluate --run-dir runs/lfm-dev-policies   --model "$model" --revision "$revision" --device cuda:0 --quantization 4bit   --split dev --limit 3 --seed 42 --max-tokens 1024 --max-turns 12   --max-seconds 180 --temperature 0.2 --policy all --k 2
 
-uv run --locked mopd-experiment evaluate --run-dir runs/lfm-dev-policies \
-  --model "$model" --revision "$revision" --device cuda:0 --quantization 4bit \
-  --split dev --limit 3 --seed 42 --max-tokens 1024 --max-turns 12 \
-  --max-seconds 180 --temperature 0.2 --policy all --k 2
-
-uv run --locked mopd-experiment report runs/lfm-dev-base runs/lfm-dev-policies
+uv run --locked mopd-experiment report runs/lfm-dev-policies
 ```
 
-In `evaluate`, `pass@1` gives one candidate the full cap, `fixed` samples fresh attempts without feedback, and `adaptive` can retry with the previous public result and stop after a public pass. All three have the same per-task token, turn, and time caps. Add `--adapter` to evaluate a saved adapter or use `--route DOMAIN=ADAPTER` once per selected domain for specialist routing. `baseline` and `evaluate` accept `--native-tools` for the checkpoint's native tool-call template or `--constrain-actions` for the JSON action grammar. Use `--grade-all-attempts` to grade every attempt privately after freezing selections. [Experiment CLI](mopd/experiments.py)
-
-## Train and compare adapters
-
-With `model` and `revision` set as above, run a small training smoke from the completed reference replay. Use the whole train split for reference replay when preparing the full experiment.
-
+### 3. Train a Base-KL SFT Student (3 GB VRAM)
 ```bash
-uv run --locked mopd-experiment sft --run-dir runs/lfm-sft-smoke \
-  --model "$model" --revision "$revision" --device cuda:0 --quantization 4bit \
-  --references runs/reference-smoke --steps 3 --learning-rate 2e-5 --seed 42
+uv run --locked mopd-experiment sft --run-dir runs/lfm-sft-smoke   --model "$model" --revision "$revision" --device cuda:0 --quantization 4bit   --references runs/reference-smoke --steps 3 --learning-rate 5e-5   --base-kl-weight 0.1 --seed 37
 ```
 
-| Stage | Input and output |
-| --- | --- |
-| `references` → `sft` | Replay and verify train-split reference actions. Give `sft --references` the completed run directory. |
-| `specialist` | Pass the shared SFT `--adapter`, the replay `--references`, and one `--domain`. Save one teacher per domain. |
-| `offline-distill` | Give `--trajectories` the directory of a train-split `evaluate --policy pass@1` run from the same starting `--adapter`. Score the recorded prefixes with frozen domain teachers. |
-| `onpolicy-distill` | Start from `--adapter` and collect fresh `--split train` rollouts. Route each episode to its frozen domain teacher and update on the sampled action positions. |
-| `cross-onpolicy` | Start from `--adapter` and collect fresh train rollouts. Supply a frozen `--teacher-model` and `--teacher-revision` for cross-tokenizer distillation. |
-| `rl` | Start from `--adapter` and collect fresh `--split train` rollouts. Set `--group-size` and use the public-test reward with token, turn, and loop costs. |
+<details>
+<summary><strong>🔧 Advanced Recipes (DAPO-RLOO + GRESO · Strata Qwen4 Collection · Offline CAST · Pi Miner · Benchmarks)</strong></summary>
 
-The training stages save a PEFT adapter in `<run-dir>/adapter`. Use the same immutable base revision and quantization when reloading it. The same-tokenizer KL arms take one `--teacher DOMAIN=ADAPTER` per selected domain and require explicit `--kl forward` or `--kl reverse`. Set `--teacher-routing feedback` to use the debugging teacher after a visible failure when that teacher is available. `sft --external-actions` accepts lineage-qualified JSONL. `--local-files-only` uses a cached Hub snapshot for native models. [Experiment CLI](mopd/experiments.py) · [Training implementation](mopd/training.py)
-
-### Collect and train on teacher actions
-
-`mopd.teacher_labels` reads a completed, unrouted train-split `pass@1` run with JSON actions. It asks a frozen GGUF teacher for one next action per selected student prefix, preferring the turn after the first visible command or test failure and otherwise using the last sampled prefix. The output is JSONL action text with an adjacent `.summary.json` that records source and teacher hashes. Collection validates the action schema and leaves action execution untested. `sft --teacher-labels` verifies the source and uses the original student messages and the teacher’s JSON action text with the student tokenizer. Cross-tokenizer on-policy distillation uses aligned spans during live rollouts. The archived `qwen4b-cross` folder refers to the Qwen3.5-4B teacher. [Label collector](mopd/teacher_labels.py) · [Training implementation](mopd/training.py)
-
-With an archived train rollout and its starting adapter available, this example collects Qwen3.5-4B labels and uses the nonempty label file as the SFT input. Choose one of `--references`, `--external-actions`, and `--teacher-labels` for each SFT run.
-
+#### DAPO-RLOO + GRESO Online RLVR
 ```bash
-labels=runs/lineage/imports/qwen3.5-4b-train-actions.jsonl
-uv run --locked python -m mopd.teacher_labels \
-  --trajectories runs/lfm3-frozen-train-v1 --output "$labels" \
-  --server-path runs/llama/build/bin/llama-server \
-  --model-path runs/gguf-pilot/qwen3.5-4b-q8.gguf \
-  --teacher-revision 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a \
-  --limit 12 --max-tokens 512
+uv run --locked mopd-experiment rl --run-dir runs/dapo-rloo-v1   --model "$model" --revision "$revision" --device cuda:0 --quantization 4bit   --adapter runs/stage3-strata-v1/sft-qwen4-basekl-lr5e5/adapter   --catalog v2 --split train --limit 240 --steps 48 --group-size 4   --leave-one-out --temperature 0.8 --learning-rate 1e-5 --chunk-tokens 32   --token-level-loss --clip-low 0.20 --clip-high 0.28   --dynamic-sampling --max-resample-tasks 8   --greso-streak 2 --greso-keep-prob 0.15 --seed 37
 ```
 
+#### Collect Verified Qwen4-35B-A3B Trajectories via Strata
 ```bash
-uv run --locked mopd-experiment sft --run-dir runs/lfm3-teacher-sft \
-  --model "$model" --revision "$revision" --device cuda:0 --quantization 4bit \
-  --adapter runs/lfm3-sft-v1/adapter --teacher-labels "$labels" \
-  --steps "$(wc -l < "$labels")" --learning-rate 2e-5 --seed 37
+uv run --locked python scripts/collect_strata_trajectories.py   --server-script runs/strata/src/terminal/serve/server.py   --config runs/strata/qwen4_config.json   --out-dir runs/stage3-strata-v1/qwen4-v2-refs   --catalog v2 --split train --limit 240 --seed 37 --max-tokens 1024 --max-turns 8 --max-seconds 60
 ```
 
-## Checkpoint pins
+#### Offline Cross-Tokenizer CAST Scoring via Strata (`STRATA_LOGPOS`)
+```bash
+uv run --locked python scripts/pmopd_cast.py score   --run-dir runs/cast-qwen4-score   --trajectories runs/student-train-rollouts   --adapter runs/stage3-strata-v1/sft-qwen4-basekl-lr5e5/adapter   --student-snapshot runs/models/snapshots/$revision   --teacher-snapshot runs/models/qwen4-tokenizer   --strata-config runs/strata/qwen4_config.json   --teacher-model-type qwen3_moe
+```
 
-| Hub checkpoint | Revision | Role |
-| --- | --- | --- |
-| `LiquidAI/LFM3-1.7B` | `f382538cba9c99c6706a608e91c567c7b530b751` | Student, shared-base specialists, and base control |
-| `Qwen/Qwen3.5-4B` | `851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a` | Cross-tokenizer teacher and source of the Q8_0 comparison |
-| `Qwen/Qwen3.5-9B` | `c202236235762e1c871ad0ccb60c8ee5ba337b9a` | Native checkpoint provenance |
-| `unsloth/Qwen3.5-9B-GGUF` | `3885219b6810b007914f3a7950a8d1b469d598a5` | Q4_K_M artifact used for HumanEval+ |
-| `Qwen/Qwen4-35B-A3B` | `849378c8db0d4537b7c6731738147378729d8920` | Upstream checkpoint provenance |
-| `ggml-org/Qwen4-35B-A3B-GGUF` | `06c1bf24df22f0045948928730f4ac8169a81f30` | Q4_K_M generation comparator |
+#### Mine Local Failure-Recovery Trajectories (CPU-only, Secret-Redacted)
+```bash
+uv run --locked python scripts/mine_pi_trajectories.py   --output runs/pi-repair-v1/pi_repair.jsonl
+```
 
-The GGUF backend takes a supplied llama.cpp `llama-server` executable and a model file or first shard. Keep the Qwen4 Q4_K_M shards together. The pilot records GGUF and server hashes, context size, offload settings, thread count, and sampled GPU memory for the completed comparators. [GGUF backend](mopd/gguf.py) · [HumanEval+ results](pilot-results.md#humaneval)
-
-## External benchmark handoff
-
-Use `python -m mopd.benchmarks` for the pinned public prompt artifacts, unselected generation, export, and score import. Print the grading contract, including the upstream version and expected files, before moving exported samples to the separate grading environment.
-
+#### External Benchmark Handoff Contracts
 ```bash
 uv run --locked python -m mopd.benchmarks contract humaneval-plus
 uv run --locked python -m mopd.benchmarks contract livecodebench
@@ -110,8 +154,60 @@ uv run --locked python -m mopd.benchmarks contract deepswe
 uv run --locked python -m mopd.benchmarks contract terminal-bench
 ```
 
-The HumanEval+ pilot used the same 164 pinned public prompts, one greedy candidate per task, and caps of 768 generated tokens and 45 seconds. Offline EvalPlus 0.3.1 pass@1 was 69/164 for frozen LFM3-1.7B (Q8_0), 98/164 for merged LFM3 SFT (Q8_0), 126/164 for Qwen3.5-4B (Q8_0), 133/164 for Qwen3.5-9B (Q4_K_M), and 143/164 (87.20%) for Qwen4-35B-A3B (Q4_K_M). The results include GGUF hashes, generation latency and throughput, sampled whole-device GPU memory, and 10,000-resample paired 95% bootstrap intervals. [HumanEval+ results](pilot-results.md#humaneval) · [LiveCodeBench v6 results](pilot-results.md#livecodebench-v6) · [Reproduction commands](pilot-results.md#reproduce-public-evaluations)
+</details>
 
-For multi-candidate runs with a public verifier, save its votes before private grading and use `select` to freeze the first public pass, falling back to candidate zero. Pass the selection to `summarize` to report its private score alongside oracle pass@k.
+---
 
-Incremental LiveCodeBench v6 uses a JSON sample export. SWE-bench Verified has a prediction exporter for externally produced patches. Of the three Harbor CPU SFT smokes, only DeepSWE `abs-module-cache-flags` r2 produced a task score (0, with a CTRF report). Terminal-Bench 2.1 `cancel-async-tasks` r2 and SWE-bench Verified `pytest-dev__pytest-6202` r3 hit verifier infrastructure failures and recorded fallback rewards of 0. Offline frozen regrades of those two archived states both scored 0. The failures remain as historical evidence. The full benchmark runs are pending. [Benchmark CLI](mopd/benchmarks.py) · [Harbor adapter](mopd/harbor_agent.py) · [Smoke results](pilot-results.md#external-harness-smokes) · [Offline regrades](pilot-results.md#offline-frozen-regrades)
+## 🗺️ Repository Map
+
+```text
+multi-teacher-on-policy-distillation/
+├── mopd/                         # Core Python package
+│   ├── agent.py                  # Multi-turn Docker coding agent + loop guards
+│   ├── sandbox.py                # Isolated Docker workspace & public/private grader
+│   ├── training.py               # SFT, Base-KL, MOPD, Cached OPD, DAPO-RLOO trainer
+│   ├── experiments.py            # Main CLI (`mopd-experiment`) + provenance manifests
+│   ├── strategy.py               # StraTA <strategy> FPS selector + GRESO streak filter
+│   ├── strata_backend.py         # Strata HTTP teacher + STRATA_LOGPOS exact FP32 scorer
+│   ├── cast.py                   # Cross-tokenizer UTF-8 byte-span CAST credit assignment
+│   ├── data.py / frontier_data.py# v1 (88 tasks) & v2 (312 tasks) executable corpora
+│   └── benchmarks.py             # HumanEval+, LiveCodeBench, SWE-bench, DeepSWE, Terminal-Bench
+├── scripts/                      # Standalone runners & utilities
+│   ├── collect_strata_trajectories.py  # Verified Qwen4-35B-A3B trace collector
+│   ├── pmopd_cast.py             # Two-phase offline CAST scorer & trainer
+│   └── mine_pi_trajectories.py   # Local failure-recovery trajectory miner
+├── records/                      # Committed JSON evidence records for every stage
+├── docs/                         # Visual guides, SVG charts, and architecture deep-dives
+│   ├── CONCEPTS.md               # Beginner-friendly plain-English concepts guide
+│   ├── ARCHITECTURE.md           # System internals, VRAM budget, Strata & CLI reference
+│   └── assets/                   # Vector SVG banner & benchmark progression charts
+├── tests/                        # 112+ unit & integration tests
+├── protocol.md                   # Preregistered evaluation protocol & matching rules
+├── pilot-results.md              # Full chronological experiment ledger
+├── pmopd-results.md              # P-MOPD & frontier calibration results
+└── RECORD.md                     # Public repo scope & gitignored `runs/` policy
+```
+
+---
+
+## 📌 Pinned Checkpoints
+
+| Hub Checkpoint | Commit Revision | Role |
+| :--- | :--- | :--- |
+| `LiquidAI/LFM3-1.7B` | `f382538cba9c99c6706a608e91c567c7b530b751` | Student, shared-base specialists, base control |
+| `Qwen/Qwen4-35B-A3B` | `849378c8db0d4537b7c6731738147378729d8920` | Fast MoE teacher (Strata trunk=40, 111 tok/s) |
+| `ggml-org/Qwen4-35B-A3B-GGUF` | `06c1bf24df22f0045948928730f4ac8169a81f30` | Q4_K_M GGUF teacher & HumanEval+ comparator |
+| `Qwen/Qwen3.5-4B` | `851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a` | Cross-tokenizer teacher & Q8_0 comparator |
+| `Qwen/Qwen3.5-9B` | `c202236235762e1c871ad0ccb60c8ee5ba337b9a` | Dense comparator provenance |
+| `unsloth/Qwen3.5-9B-GGUF` | `3885219b6810b007914f3a7950a8d1b469d598a5` | Q4_K_M artifact for HumanEval+ |
+
+---
+
+## 📚 Research & References
+
+- **Strata MoE Engine:** [niko1221/strata](https://github.com/niko1221/strata) — resident expert offloading & `STRATA_LOGPOS` exact FP32 logprob scoring on 16 GB VRAM.
+- **DAPO:** [An Open-Source LLM Reinforcement Learning System at Scale (arXiv:2503.14476)](https://arxiv.org/html/2503.14476v1) — Dynamic Sampling, Clip-Higher (`0.20 / 0.28`), and token-level policy gradient loss.
+- **Dr. GRPO / Unnormalized LOO:** [Group-Std-Dev Identity (arXiv:2607.00152)](https://arxiv.org/abs/2607.00152) — unnormalized leave-one-out advantages to prevent length-jitter blowup.
+- **GRESO:** [Online Rollout Filtering via Zero-Variance Streaks (arXiv:2506.02177)](https://arxiv.org/abs/2506.02177) — per-task streak skipping to save sandbox rollouts.
+- **StraTA:** [Strategy-Guided Agentic RL (arXiv:2605.06642)](https://arxiv.org/abs/2605.06642) ([official code](https://github.com/xxyQwQ/StraTA)) — pre-turn `<strategy>` Farthest Point Sampling & `top-δ` strategy rewards.
+- **Original MOPD Reference:** [Liquid AI LFM3 MOPD Notebook](https://github.com/Liquid4All/cookbook/blob/main/finetuning/notebooks/lfm3_mopd_with_trl.ipynb) (retained locally as [`lfm3_mopd_with_trl.ipynb`](lfm3_mopd_with_trl.ipynb)).

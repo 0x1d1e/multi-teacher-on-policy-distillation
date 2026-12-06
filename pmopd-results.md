@@ -1,3 +1,5 @@
+> 🧭 **Navigation:** [README](README.md) · [Visual Concepts](docs/CONCEPTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Protocol](protocol.md) · [Pilot Results](pilot-results.md) · [P-MOPD Results](pmopd-results.md)
+
 # P-MOPD pilot
 
 P-MOPD adds relational distillation and action-conditioned observation prediction to domain-routed on-policy distillation. The hypothesis is that these auxiliary targets improve the private pass rate of the saved student under the same inference caps. The original standard run remains archived at `runs/lfm3-mopd-v1`. The matched pilot has its own standard MOPD runs under `runs/pmopd-v1`. [Base protocol](protocol.md) · [Original MOPD manifest](runs/lfm3-mopd-v1/manifest.json)

@@ -1,3 +1,5 @@
+> 🧭 **Navigation:** [README](README.md) · [Visual Concepts](docs/CONCEPTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Protocol](protocol.md) · [Pilot Results](pilot-results.md) · [P-MOPD Results](pmopd-results.md)
+
 # Pilot results
 
 Evaluation status as of 2026-12-05. The evidence covers development fixtures, training feasibility, strict APPS replay, five graded GGUF runs each for HumanEval+ and LiveCodeBench v6, and single-task Harbor smokes with two offline frozen regrades. The `runs/` links require the local run archive, which Git ignores. [Evaluation protocol](protocol.md) · [Ignore rules](.gitignore)

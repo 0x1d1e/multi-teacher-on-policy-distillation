@@ -1,3 +1,5 @@
+> 🧭 **Navigation:** [README](README.md) · [Visual Concepts](docs/CONCEPTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Protocol](protocol.md) · [Pilot Results](pilot-results.md) · [P-MOPD Results](pmopd-results.md)
+
 # Record scope
 
 This repository is the public record of the MOPD work: the package source, training and
@@ -6,6 +8,7 @@ evaluation drivers, tests, protocol, and result write-ups.
 ## Included
 
 - `mopd/`, `scripts/`, `tests/`, `pyproject.toml`, `uv.lock`
+- `docs/` (`CONCEPTS.md`, `ARCHITECTURE.md`, `assets/*.svg`), `records/*.json`
 - `protocol.md`, `pilot-results.md`, `pmopd-results.md`
 - `lfm3_mopd_with_trl.ipynb`
 

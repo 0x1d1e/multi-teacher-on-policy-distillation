@@ -1,3 +1,5 @@
+> 🧭 **Navigation:** [README](README.md) · [Visual Concepts](docs/CONCEPTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Protocol](protocol.md) · [Pilot Results](pilot-results.md) · [P-MOPD Results](pmopd-results.md)
+
 # Evaluation protocol
 
 ## Freeze before GPU comparisons
