@@ -261,12 +261,16 @@ class StrataLogprobScorer:
         self._proc: subprocess.Popen | None = None
         self._tmpdir: TemporaryDirectory | None = None
         self._logpos_path: Path | None = None
+        self._stderr_path: Path | None = None
+        self._stderr_file = None
 
     def __enter__(self) -> StrataLogprobScorer:
         cfg = json.loads(self.config_path.read_text())
         self._tmpdir = TemporaryDirectory(prefix="mopd-strata-lp-")
         self._logpos_path = Path(self._tmpdir.name) / "logpos.tsv"
         self._logpos_path.touch()
+        self._stderr_path = Path(self._tmpdir.name) / "strata.stderr.log"
+        self._stderr_file = open(self._stderr_path, "wb")
 
         env = os.environ.copy()
         for k, v in (cfg.get("env") or {}).items():
@@ -279,7 +283,7 @@ class StrataLogprobScorer:
             args,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=self._stderr_file,
             text=True,
             cwd=cfg.get("cwd") or str(self.config_path.parent),
             env=env,
@@ -289,7 +293,10 @@ class StrataLogprobScorer:
         while monotonic() < deadline:
             line = self._proc.stdout.readline()
             if not line:
-                err = self._proc.stderr.read() if self._proc.stderr else ""
+                if self._stderr_file is not None:
+                    with suppress(Exception):
+                        self._stderr_file.flush()
+                err = self._stderr_path.read_text(encoding="utf-8", errors="replace") if self._stderr_path and self._stderr_path.exists() else ""
                 self.close()
                 raise RuntimeError(f"strata --serve exited before READY:\n{err[-1000:]}")
             if line.strip().startswith("READY"):
@@ -309,11 +316,16 @@ class StrataLogprobScorer:
                 with suppress(Exception):
                     self._proc.kill()
             self._proc = None
+        if self._stderr_file is not None:
+            with suppress(Exception):
+                self._stderr_file.close()
+            self._stderr_file = None
         if self._tmpdir is not None:
             with suppress(Exception):
                 self._tmpdir.cleanup()
             self._tmpdir = None
             self._logpos_path = None
+            self._stderr_path = None
 
     def _send_gen(self, line: str) -> None:
         assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None

@@ -326,15 +326,32 @@ def _score(args, evidence, options, source, adapter, episodes, counts):
     if strata_config is not None:
         from mopd.strata_backend import StrataLogprobScorer
 
+        resumed = 0
         with StrataLogprobScorer(strata_config, short_read=getattr(args, "strata_short_read", 1024)) as scorer:
             for row in episodes:
-                for action in _accepted(row):
-                    logps = scorer.score_action(action["teacher_prompt_ids"], action["teacher_target_ids"])
-                    validate_logps(logps, len(action["teacher_target_ids"]))
-                    action["teacher_logps"] = logps
+                acc = _accepted(row)
+                key = (
+                    row.get("source_row"),
+                    row.get("task_id"),
+                    tuple((tuple(a["teacher_prompt_ids"]), tuple(a["teacher_target_ids"])) for a in acc),
+                )
+                cached = resume_cache.get(key)
+                if cached is not None:
+                    for action, logps in zip(acc, cached, strict=True):
+                        validate_logps(logps, len(action["teacher_target_ids"]))
+                        action["teacher_logps"] = logps
+                    resumed += 1
+                else:
+                    for action in acc:
+                        logps = scorer.score_action(action["teacher_prompt_ids"], action["teacher_target_ids"])
+                        validate_logps(logps, len(action["teacher_target_ids"]))
+                        action["teacher_logps"] = logps
                 evidence.append(SCORES, row)
         _verify_adapter(adapter)
-        return {"scores": _artifact(evidence, SCORES), "fit": counts, "scoring_backend": "strata_logpos"}
+        out = {"scores": _artifact(evidence, SCORES), "fit": counts, "scoring_backend": "strata_logpos"}
+        if resumed:
+            out["resumed_episodes"] = resumed
+        return out
     teacher = _load_model(options, source, evidence)
     for row in episodes:
         for action in _accepted(row):
