@@ -426,7 +426,13 @@ def _fit_arm(args, evidence, options, source, adapter, tokenizer, arm, episodes,
                                   score["logps"], score["entropy"], arm)
                 for action, score in zip(accepted, frozen, strict=True)
             ]
-            metrics = credit_step(trainer, actions, [score["logps"] for score in frozen], advantages)
+            metrics = credit_step(
+                trainer,
+                actions,
+                [score["logps"] for score in frozen],
+                advantages,
+                anchor_coefficient=float(getattr(args, "anchor_coefficient", 0.0)),
+            )
             exposure["optimizer_steps"] += 1
             exposure["target_tokens"] += metrics.target_tokens
             exposure["prompt_tokens"] += metrics.prompt_tokens
@@ -539,6 +545,8 @@ def _parser():
     train.add_argument("--score-run", type=Path, required=True)
     train.add_argument("--score-manifest-sha256", required=True, help="manifest digest printed by score")
     train.add_argument("--learning-rate", type=_positive_float, required=True)
+    train.add_argument("--anchor-coefficient", type=float, default=0.0,
+                       help="Schulman k3 KL penalty weight toward the frozen starting adapter (default: 0.0)")
     return parser
 
 

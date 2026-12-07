@@ -121,15 +121,24 @@ def score_action(backend, action, chunk_tokens, *, with_entropy=False):
     return logps, entropy
 
 
-def credit_step(trainer, actions, behavior, advantages):
+def credit_step(trainer, actions, behavior, advantages, *, anchor_coefficient: float = 0.0):
     """Apply the cached OPD PPO objective normalized by aligned student tokens."""
+    anchor = float(anchor_coefficient)
+    if anchor < 0.0 or not math.isfinite(anchor):
+        raise ValueError("anchor_coefficient must be finite and >= 0")
     scores = [torch.tensor((logps, credit), dtype=torch.float32, device=trainer.student.device)
               for logps, credit in zip(behavior, advantages, strict=True)]
 
     def chunk_loss(index, chunk, logits, targets):
         start = chunk * trainer.chunk_tokens
         logps, credit = scores[index][:, start:start + len(targets)]
-        return _cached_opd_loss(_selected_logps(logits, targets), logps, credit)
+        cur = _selected_logps(logits, targets)
+        loss = _cached_opd_loss(cur, logps, credit)
+        if anchor > 0.0:
+            log_r = (logps.detach() - cur).clamp(-20.0, 20.0)
+            kl = torch.expm1(log_r) - log_r
+            loss = loss + anchor * kl.masked_fill(~cur.isfinite(), torch.nan).sum()
+        return loss
 
     with trainer.student.execution_lock:
         return trainer._update(
