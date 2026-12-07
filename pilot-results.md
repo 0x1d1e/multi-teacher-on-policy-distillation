@@ -446,3 +446,10 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
   - `cast-dev` (`pass@1`, 8t/45s): **21/48 pub (43.8%) / 19/48 priv (39.6%)** — `coding 11/20`, `commands 6/12`, `debugging 2/16` (**+5 priv** recovery over Stage 5 `14/48`; `-2` vs uniform/Stage 4, both in `debugging`).
   - `cast-adaptive2` (`adaptive k=2`, 16t/90s): **24/48 pub (50.0%) / 20/48 priv (41.7%)** — `coding 12/20`, `commands 6/12`, `debugging 2/16` (`+3` vs Stage 5 `17/48`, `-3` vs Stage 4 `23/48`).
 - **Takeaway**: Lowering LR (`1e-5 → 2e-6`) + adding `anchor_kl=0.1` fully eliminated the Stage 5 collapse (`14/48 → 21/48`), but un-gated offline teacher OPD (both uniform and CAST) still does not improve over Stage 4 DAPO-RLOO (`21/48`), and CAST's chunk-weighted teacher credit selectively degrades DAPO-learned `debugging` (`4/16 → 2/16`).
+
+### Stage 6 Debugging-Focused DAPO-RLOO + Loop Penalty (`records/stage6-debug-dapo-v1.json`)
+- **Init**: `dapo-rloo-qwen4-s37` (`21/48` `pass@1`, `23/48` `adaptive k=2`).
+- **Training (`debug-dapo-loop-s37`, `--domain debugging`, 64 steps, `g=4`, `t=0.8`, `lr=1e-5`, `--loop-penalty 0.25`, `--token-level-loss --clip-low 0.20 --clip-high 0.28 --dynamic-sampling --greso-streak 2`, seed 37)**: **64/64 optimizer steps** (`skipped_steps=0`), 565.2s training / 3,389.7s total, **2.91 GiB** peak VRAM.
+- **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
+  - `pass@1` (8t/45s): **24/48 pub (50.0%) / 22/48 priv (45.8%)** — `coding 12/20` (+1), `commands 7/12` (+1), `debugging 3/16` (-1) (**+3/-2 = +1 net priv**, **new all-time `pass@1` high**).
+  - `adaptive k=2` (16t/90s): **25/48 pub (52.1%) / 22/48 priv (45.8%)** — `coding 12/20`, `commands 7/12`, `debugging 3/16` (`+2/-3` vs Stage 4 `23/48`; loop penalty sharpened greedy `pass@1` to 22/48 while reducing attempt-2 exploration diversity).
