@@ -1,0 +1,124 @@
+{
+  "algorithm": {
+    "clip_high": 0.28,
+    "clip_low": 0.2,
+    "dynamic_sampling": true,
+    "greso_keep_prob": 0.15,
+    "greso_streak": 2,
+    "group_size": 4,
+    "learning_rate": 1e-05,
+    "leave_one_out": true,
+    "max_resample_tasks": 8,
+    "name": "DAPO-RLOO + GRESO",
+    "seed": 37,
+    "steps": 48,
+    "temperature": 0.8,
+    "token_level_loss": true
+  },
+  "evaluations": {
+    "adaptive2": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 12,
+          "public_passed": 14,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 6,
+          "public_passed": 7,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 5,
+          "public_passed": 5,
+          "total": 16
+        }
+      },
+      "private_passed": 23,
+      "public_passed": 26,
+      "run_dir": "runs/stage4-dapo-v1/dapo-rloo-qwen4-s37-adaptive2",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "adaptive": {
+            "budget_exhausted_attempts": 12,
+            "budget_exhausted_tasks": 7,
+            "candidates": 73,
+            "generated_tokens": 23594,
+            "peak_vram_bytes": 2486776320,
+            "prompt_tokens": 223920,
+            "seconds": 1365.3317036753288,
+            "selected_private_pass_rate": 0.4791666666666667,
+            "selected_public_pass_rate": 0.5416666666666666,
+            "task_count": 48,
+            "wall_overrun_tasks": 6
+          }
+        }
+      },
+      "total": 48
+    },
+    "pass@1": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 11,
+          "public_passed": 13,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 6,
+          "public_passed": 6,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 4,
+          "public_passed": 4,
+          "total": 16
+        }
+      },
+      "private_passed": 21,
+      "public_passed": 23,
+      "run_dir": "runs/stage4-dapo-v1/dapo-rloo-qwen4-s37-dev",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "pass@1": {
+            "budget_exhausted_attempts": 6,
+            "budget_exhausted_tasks": 6,
+            "candidates": 48,
+            "generated_tokens": 13860,
+            "peak_vram_bytes": 2486776320,
+            "prompt_tokens": 129277,
+            "seconds": 826.1799029405229,
+            "selected_private_pass_rate": 0.4375,
+            "selected_public_pass_rate": 0.4791666666666667,
+            "task_count": 48,
+            "wall_overrun_tasks": 6
+          }
+        }
+      },
+      "total": 48
+    }
+  },
+  "init_adapter": "runs/stage3-strata-v1/sft-qwen4-basekl-lr5e5/adapter",
+  "stage": "stage4-dapo-v1",
+  "student_train": {
+    "base_model_revision": "f382538cba9c99c6706a608e91c567c7b530b751",
+    "run_dir": "runs/stage4-dapo-v1/dapo-rloo-qwen4-s37",
+    "summary": {
+      "adapter": {
+        "path": "/home/kosal/mopd/runs/stage4-dapo-v1/dapo-rloo-qwen4-s37/adapter",
+        "sha256": {
+          "adapter_config.json": "8d5be4bc6d44ec09fbaecb0ea06ce52d6a580c7efec1cded50ed23ae909284a3",
+          "adapter_model.safetensors": "397ac3b298ea0a5b70dd054749d2b2d4bc603b87642f3dee16a3879e61233219"
+        }
+      },
+      "optimizer_steps": 48,
+      "peak_vram_bytes": 3084743680,
+      "prompt_tokens": 757954,
+      "skipped_steps": 0,
+      "steps": 48,
+      "target_tokens": 61223,
+      "training_seconds": 759.3154607064789
+    }
+  }
+}

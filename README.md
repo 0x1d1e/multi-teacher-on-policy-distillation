@@ -3,7 +3,7 @@
 <img src="docs/assets/banner.svg" alt="MOPD Local Coding Agent" width="100%" />
 
 <p>
-  <a href="#live-results"><img src="https://img.shields.io/badge/v2%20dev%20Best-19%2F48%20(39.6%25)-10b981?style=for-the-badge" alt="Best Score"></a>
+  <a href="#live-results"><img src="https://img.shields.io/badge/v2%20dev%20Best-23%2F48%20(47.9%25)-10b981?style=for-the-badge" alt="Best Score"></a>
   <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/Hardware-1×%20RTX%205070%20Ti%2016GB-38bdf8?style=for-the-badge" alt="Hardware"></a>
   <a href="https://github.com/niko1221/strata"><img src="https://img.shields.io/badge/Teacher-Qwen4--35B--A3B%20via%20Strata-a855f7?style=for-the-badge" alt="Teacher"></a>
   <a href="tests/"><img src="https://img.shields.io/badge/Pytest-112%2B%20Passing-22c55e?style=for-the-badge" alt="Tests"></a>
@@ -56,9 +56,11 @@ All student runs use the pinned `LiquidAI/LFM3-1.7B` checkpoint (`4-bit` CUDA, `
 | Stage 2 Mix + Base-KL (`lr=5e-5`) | `adaptive k=2` (16t / 90s) | 20/48 | 15/48 (31.3%) | 11 | 3 | 1 | [stage2-next-v1](records/stage2-next-v1.json) |
 | Stage 2 Base-KL v2 (`base-kl-s37`) | `adaptive k=2` (16t / 90s) | 16/48 | 16/48 (33.3%) | 15 | 0 | 1 | [stage2-next-v1](records/stage2-next-v1.json) |
 | **Stage 3 Qwen4-35B SFT (`base_kl=0.1`)** | **`pass@1` (8t / 45s)** | **18/48** | **17/48 (35.4%)** | **11** | **6** | **0** | **[stage3-strata-v1](records/stage3-strata-v1.json)** |
-| **Stage 3 Qwen4-35B SFT (`base_kl=0.1`)** | **`adaptive k=2` (16t / 90s)** | **20/48** | **19/48 (39.6%)** | **13** | **6** | **0** | **[stage3-strata-v1](records/stage3-strata-v1.json)** |
+| Stage 3 Qwen4-35B SFT (`base_kl=0.1`) | `adaptive k=2` (16t / 90s) | 20/48 | 19/48 (39.6%) | 13 | 6 | 0 | [stage3-strata-v1](records/stage3-strata-v1.json) |
+| **Stage 4 DAPO-RLOO + GRESO (`48 steps`)** | **`pass@1` (8t / 45s)** | **23/48** | **21/48 (43.8%)** | **11** | **6** | **4** | **[stage4-dapo-v1](records/stage4-dapo-v1.json)** |
+| **Stage 4 DAPO-RLOO + GRESO (`48 steps`)** | **`adaptive k=2` (16t / 90s)** | **26/48** | **23/48 (47.9%)** | **12** | **6** | **5** | **[stage4-dapo-v1](records/stage4-dapo-v1.json)** |
 
-> **Key Takeaway:** Distilling **199** verified `Qwen4-35B-A3B` trajectories with `base_kl=0.1` + `lr=5e-5` (only **585s** and **3.02 GiB** VRAM) jumped `pass@1` by **+6 tasks** (`11 → 17/48`) and `adaptive k=2` to **19/48 (39.6%)**. `Coding` is at **65%** and `Commands` at **50%**, while `Debugging` remains **0/16** due to multi-turn exposure bias — our active target for **Stage 4 DAPO-RLOO + GRESO** and **Offline Qwen4 CAST**.
+> **Key Takeaway:** **48 steps** of online **DAPO-RLOO + GRESO** (`48/48` active updates, `0` skipped, **2.87 GiB** peak VRAM, **759s**) on top of Stage 3 Qwen4 SFT shattered the `Debugging 0/16` wall (`0 → 5/16`), pushing `pass@1` to **21/48 (43.8%)** and `adaptive k=2` to **23/48 private / 26/48 public (47.9% / 54.2%)** — more than **2×** the original `11/48` anchor.
 
 ### HumanEval+ Comparator Ladder (164 Pinned Prompts · Offline EvalPlus 0.3.1)
 
@@ -81,7 +83,7 @@ flowchart LR
     T["🧠 Qwen4-35B-A3B Teacher<br/>Strata MoE · 111 tok/s<br/>193/240 v2 · 40/48 v1"] -->|199 verified traces| SFT["📚 Stage 3: Base-KL SFT<br/>LFM3-1.7B 4-bit LoRA<br/>3.02 GiB VRAM · 585s"]
     SFT -->|17/48 pass@1| RL["⚡ Stage 4: DAPO-RLOO + GRESO<br/>Clip-Higher 0.20/0.28 · Dynamic Sampling<br/>Unnormalized LOO · Streak Skip"]
     SFT -.->|STRATA_LOGPOS FP32| CAST["🎯 Offline Qwen4 CAST<br/>UTF-8 Byte-Span Alignment<br/>Cross-Tokenizer Credit"]
-    RL --> INF["🔄 Adaptive k=2 Inference<br/>Docker Sandbox · Public Smoke Feedback<br/>19/48 Private (39.6%)"]
+    RL --> INF["🔄 Adaptive k=2 Inference<br/>Docker Sandbox · Public Smoke Feedback<br/>23/48 Private (47.9%)"]
     CAST -.-> INF
     PI["🛠️ Pi Repair Miner<br/>1,215 local fail→fix traces<br/>0 secrets · holdout excluded"] -.-> SFT
 ```

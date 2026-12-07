@@ -415,3 +415,10 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
 - **Student (`sft-qwen4-basekl-lr5e5`, 199 steps, `base_kl=0.1`, `lr=5e-5`, seed 37, 585.1s, 3.02 GiB peak VRAM)**:
   - `pass@1` (`t=0`, 8t/45s): **18/48 pub / 17/48 priv (35.4%)** — `coding 11/20`, `commands 6/12`, `debugging 0/16` (**+4 priv** over prior `pass@1` best `13/48`).
   - `adaptive k=2` (`t=0`, 16t/90s): **20/48 pub / 19/48 priv (39.6%)** — `coding 13/20`, `commands 6/12`, `debugging 0/16` (**+3 priv** over prior overall best `16/48`).
+
+### Stage 4 DAPO-RLOO + GRESO on Qwen4 SFT (`records/stage4-dapo-v1.json`)
+- **Init**: `sft-qwen4-basekl-lr5e5` (`17/48` `pass@1`, `19/48` `adaptive k=2`, `debugging 0/16`).
+- **Training (`dapo-rloo-qwen4-s37`, 48 steps, `g=4`, `t=0.8`, `lr=1e-5`, `--token-level-loss --clip-low 0.20 --clip-high 0.28 --dynamic-sampling --greso-streak 2`, seed 37)**: **48/48 optimizer steps** (`skipped_steps=0`), 759.3s, **2.87 GiB** peak VRAM.
+- **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
+  - `pass@1` (8t/45s): **23/48 pub (47.9%) / 21/48 priv (43.8%)** — `coding 11/20`, `commands 6/12`, **`debugging 4/16`** (**+4 priv** over Stage 3 `pass@1`).
+  - `adaptive k=2` (16t/90s): **26/48 pub (54.2%) / 23/48 priv (47.9%)** — `coding 12/20`, `commands 6/12`, **`debugging 5/16`** (**+4 priv** over Stage 3 `adaptive k=2`, **+109%** vs original `11/48` anchor).
