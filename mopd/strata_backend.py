@@ -353,8 +353,8 @@ class RemoteOpenAILogprobScorer:
         model_id: str,
         *,
         models_json: str | Path = "~/.pi/agent/models.json",
-        timeout: float = 60.0,
-        max_retries: int = 3,
+        timeout: float = 180.0,
+        max_retries: int = 6,
     ) -> None:
         self.model_id = str(model_id)
         self.models_json = Path(models_json).expanduser().resolve()
@@ -415,5 +415,5 @@ class RemoteOpenAILogprobScorer:
             except Exception as err:
                 last_err = err
                 if attempt + 1 < self.max_retries:
-                    sleep(1.5 * (attempt + 1))
+                    sleep(min(45.0, 3.0 * (2 ** attempt)))
         raise RuntimeError(f"RemoteOpenAILogprobScorer failed after {self.max_retries} attempts: {last_err}") from last_err
