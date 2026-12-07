@@ -1,77 +1,58 @@
-<div align="center">
-  <p><a href="../README.md">⬅️ Back to README</a> · <a href="CONCEPTS.md">⬅️ Visual Concepts Guide</a></p>
-  <h1>🏗️ System Architecture & Engineering Reference</h1>
-  <p><em>Hardware budgets, Docker grading contracts, Strata integration, and provenance rules.</em></p>
-</div>
+<p><a href="../README.md">README</a> · <a href="CONCEPTS.md">Concepts</a> · <a href="../protocol.md">Protocol</a> · <a href="../pilot-results.md">Pilot Results</a></p>
 
----
+# System Architecture & Engineering Reference
+
+Hardware envelopes, Docker grading contracts, Strata integration, provenance rules, and promotion gates.
 
 ## 1. Hardware & Memory Envelope
 
-Everything in this repository is engineered to run locally on **one NVIDIA RTX 5070 Ti (16 GB VRAM)** and **12 CPU cores (`taskset -c 0-11`)**:
+All local runs execute on **1x NVIDIA RTX 5070 Ti (16 GB VRAM)** and **12 CPU cores (`taskset -c 0-11`)**.
 
-| Workload | Precision / Engine | Peak VRAM | Throughput / Wall Time |
-| :--- | :--- | :---: | :---: |
-| `LFM3-1.7B` 4-bit LoRA SFT + Base-KL (`chunk=64`) | NF4 + BF16 (`bitsandbytes`) | **3.02 GiB** | 199 steps in 585s (~2.9s/step) |
-| `LFM3-1.7B` 4-bit Eval (`pass@1` / `adaptive k=2`) | NF4 + BF16 | **2.35–2.41 GiB** | 48 tasks in 884s (`pass@1`) / 1,514s (`adaptive2`) |
-| `LFM3-1.7B` DAPO-RLOO (`g=4`, `chunk=32`) | NF4 + BF16 LoRA | **< 7.0 GiB** | Online Docker rollouts + clipped PG |
-| `Qwen4-35B-A3B` Teacher Inference | `bin/strata` (`trunk=40`, 5,875/10,240 experts in VRAM) | **~15.2 GiB** (779 MiB free) | **98.8–111.4 tok/s** (~5.8s/task) |
-| `Qwen4-35B-A3B` CAST Teacher Logprobs | `bin/strata --serve` + `STRATA_LOGPOS` (`TOPK=0`) | **~15.2 GiB** (offline phase 1) | Exact FP32 full-vocab logprobs |
+| Workload | Precision / Engine | Peak VRAM | Observed Throughput / Wall Time |
+| :--- | :--- | :---: | :--- |
+| `LFM3-1.7B` 4-bit LoRA SFT + Base-KL (`r=16`, `chunk=64`) | NF4 + BF16 (`bitsandbytes`) | **3.02 GiB** | 199 steps in 585s (~2.9s/step) |
+| `LFM3-1.7B` 4-bit DAPO-RLOO (`r=16`, `g=4`, `chunk=32`) | NF4 + BF16 LoRA | **2.87–3.00 GiB** | 48–64 steps in 565–759s train |
+| `LFM3-1.7B` 4-bit Eval (`pass@1` / `adaptive k=2`) | NF4 + BF16 | **2.35–2.50 GiB** | 48 tasks in ~790s (`pass@1`) / ~1,350s (`adaptive2`) |
+| `Qwen4-35B-A3B` Teacher Inference | `bin/strata` (`trunk=40`, 5,875/10,240 experts in VRAM) | **~15.2 GiB** | **98.8–111.4 tok/s** (~5.8s/task) |
+| `Qwen4-35B-A3B` Teacher Logprobs | `bin/strata --serve` + `STRATA_LOGPOS` (`TOPK=0`) | **~15.2 GiB** | 120 rollouts (623 actions) in 509s |
 
----
+Current `r=16` training uses ~3 GiB of the 16 GiB budget. `--lora-rank` and `--lora-alpha` are exposed in `mopd.experiments` to scale adapter capacity (`r=32/64`) without hitting VRAM limits.
 
-## 2. Docker Sandbox & Action Protocol
+## 2. Docker Sandbox & Action Contract
 
-Every local coding, debugging, and command task runs inside a fresh ephemeral Docker container (`python:3.12-slim` by default):
+Each coding, debugging, and command task runs inside a fresh ephemeral Docker container (`python:3.12-slim`):
 
 ```mermaid
 sequenceDiagram
-    participant A as Student / Teacher Model
+    participant M as Model
     participant H as Host Agent Loop (mopd/agent.py)
     participant D as Ephemeral Docker Container
-    A->>H: JSON Action (read / edit / write / run / test / submit)
-    H->>D: Execute inside workspace (timeout + output cap)
+    M->>H: JSON Action (read / edit / write / exec / test / submit)
+    H->>D: Execute inside /workspace (timeout + output cap)
     D-->>H: stdout / stderr / exit code
-    H-->>A: Observation appended to conversation
-    Note over H,D: On submit: trusted host runs immutable public & private test suites
+    H-->>M: Observation appended to history
+    Note over H,D: On submit: trusted host runs immutable public & private suites
 ```
 
-- **Strict Anti-Cheating:** Private tests never enter the container during the episode; the trusted host checks that original smoke tests remain intact (`public_test_intact`) before grading.
-- **Provenance & Reproducibility:** Every run directory writes a tamper-evident `manifest.json` containing SHA-256 digests of all `mopd/*.py` files, system prompts, adapters, datasets, and exact CLI arguments. See [`protocol.md`](../protocol.md) for the full preregistered rules.
-
----
+- **Isolation:** Private tests never enter the container during an episode. The trusted host verifies `public_test_intact` before grading.
+- **Provenance:** Every run writes `manifest.json` with SHA-256 digests of `mopd/*.py`, system prompts, starting adapters, datasets, and exact CLI flags. See [`protocol.md`](../protocol.md).
 
 ## 3. Strata Integration (`mopd/strata_backend.py`)
 
-We integrate [niko1221/strata](https://github.com/niko1221/strata) in two modes:
+[niko1221/strata](https://github.com/niko1221/strata) runs locally in two modes:
 
-1. **Fast Trajectory Generation (`StrataBackend`)**:
-   - Launches `server.py` wrapping `bin/strata` with `qwen4_config.json` (packed `trunk=40` arena + `expert-profile.bin`).
-   - Serves OpenAI-compatible `/v1/chat/completions` at **~111 tok/s** for `scripts/collect_strata_trajectories.py`.
-2. **Exact Teacher-Forced Logprobs (`StrataLogprobScorer`)**:
-   - Note: `bin/strata-q4-lite` (`q4s_engine=True`) rejects logprobs; **`bin/strata`** (`q4s_engine=False`) supports resident `--serve --short-read 1024` with `STRATA_LOGPOS=<tsv>` + `STRATA_LOGPOS_TOPK=0`.
-   - Performs a 2-step `GEN 0 prefill=1` (warm `prompt[:-1]` → `ckpt=0` full `prompt+target`) and parses exact FP32 action logprobs via `parse_strata_logpos()` directly into `scripts/pmopd_cast.py`.
+1. **Trajectory Generation (`StrataBackend`):** Wraps `bin/strata` (`qwen4_config.json`, packed `trunk=40` arena + `expert-profile.bin`) behind an OpenAI-compatible `/v1/chat/completions` server at ~111 tok/s for `scripts/collect_strata_trajectories.py`.
+2. **Teacher-Forced Logprobs (`StrataLogprobScorer`):** Runs resident `bin/strata --serve --short-read 1024` with `STRATA_LOGPOS=<tsv>` and `STRATA_LOGPOS_TOPK=0` (with stderr redirected to a temp file to prevent 64 KB pipe deadlocks). `scripts/pmopd_cast.py score` supports `--resume-from` for exact token/span-verified checkpointing.
 
----
+## 4. CLI Matrix
 
-## 4. Training & Evaluation CLI Matrix
-
-| Command (`mopd-experiment <stage>`) | Purpose | Key Flags |
+| Command | Purpose | Key Flags |
 | :--- | :--- | :--- |
-| `references` | Replay & verify ground-truth reference trajectories | `--catalog v2 --split train --limit 240` |
-| `sft` | Supervised fine-tuning on verified traces, teacher labels, or external JSONL | `--references`, `--base-kl-weight 0.1`, `--learning-rate 5e-5` |
-| `specialist` | Train domain-specific teacher adapters (`coding`, `debugging`, `commands`) | `--domain`, `--adapter` |
-| `offline-distill` | Score frozen student rollouts with domain teachers | `--trajectories`, `--teacher DOMAIN=ADAPTER`, `--kl forward\|reverse` |
-| `onpolicy-distill` | Live on-policy multi-teacher KL distillation | `--teacher-routing domain\|feedback`, `--platonic-cache` |
-| `cross-onpolicy` | Live cross-tokenizer distillation via UTF-8 spans | `--teacher-model`, `--teacher-revision` |
-| `rl` | Online RLVR (RLOO / Dr. GRPO / DAPO + GRESO) | `--group-size 4 --leave-one-out --dynamic-sampling --clip-low 0.20 --clip-high 0.28 --token-level-loss --greso-streak 2` |
-| `evaluate` | Compare `pass@1`, `fixed`, and `adaptive` under shared caps | `--policy pass@1\|fixed\|adaptive\|all --k 2` |
-| `report` | Compute paired private pass deltas across completed runs | `run_dir_1 run_dir_2 ...` |
-
----
-
-## 5. Pi Failure-Recovery Corpus (`scripts/mine_pi_trajectories.py`)
-
-Mines local coding-agent session logs into clean `fail → edit/cmd → pass` recovery examples:
-- **Holdout Hygiene:** Excludes `--home-kosal-mopd--` by default so benchmark holdouts never leak into training.
-- **Secret Hygiene:** Hard-drops any snippet matching GitHub (`ghp_`, `github_pat_`), OpenAI (`sk-`), or AWS (`AKIA`) token patterns (verified `SECRET_HITS=0` across **1,215** exported repair trajectories).
+| `mopd-experiment references` | Replay and verify ground-truth reference traces | `--catalog v2 --split train --limit 240` |
+| `mopd-experiment sft` | Supervised fine-tuning with Base-KL anchor | `--references`, `--base-kl-weight 0.1`, `--lora-rank`, `--lora-alpha` |
+| `mopd-experiment rl` | Online DAPO-RLOO + GRESO + loop penalty | `--group-size 4 --leave-one-out --loop-penalty 0.25 --dynamic-sampling --clip-low 0.20 --clip-high 0.28 --token-level-loss --greso-streak 2` |
+| `mopd-experiment evaluate` | Matched-budget `pass@1`, `fixed`, and `adaptive` evals | `--policy pass@1\|fixed\|adaptive\|all --k 2` |
+| `mopd-experiment report` | Paired private pass deltas across runs | `run_dir_1 run_dir_2 ...` |
+| `scripts/pmopd_cast.py` | Two-phase offline CAST / uniform OPD | `score --strata-config --resume-from`, `train --anchor-coefficient --target-kl --reward-gate pass_only` |
+| `scripts/mine_pi_trajectories.py` | Secret-redacted local fail-to-fix session miner | Strict post-fix verifier regex, holdout exclusion |
+| `scripts/eval_external_gate.py` | Enforced promotion gate | Sealed `v2 test` + 8 external suites (`deepswe`, `swe-bench-verified`, `terminal-bench`, `livecodebench`, `bigcodebench`, `humanbench`, `bfcl`, `repobench`) |

@@ -1,25 +1,20 @@
-> 🧭 **Navigation:** [README](README.md) · [Visual Concepts](docs/CONCEPTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Protocol](protocol.md) · [Pilot Results](pilot-results.md) · [P-MOPD Results](pmopd-results.md)
+<p><a href="README.md">README</a> · <a href="docs/CONCEPTS.md">Concepts</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="protocol.md">Protocol</a> · <a href="pilot-results.md">Pilot Results</a> · <a href="pmopd-results.md">P-MOPD Results</a></p>
 
-# Record scope
+# Record Scope
 
-This repository is the public record of the MOPD work: the package source, training and
-evaluation drivers, tests, protocol, and result write-ups.
+This repository is the public record of the MOPD project: package source, training and evaluation runners, tests, protocol, and stage evidence records.
 
 ## Included
 
 - `mopd/`, `scripts/`, `tests/`, `pyproject.toml`, `uv.lock`
-- `docs/` (`CONCEPTS.md`, `ARCHITECTURE.md`, `assets/*.svg`), `records/*.json`
-- `protocol.md`, `pilot-results.md`, `pmopd-results.md`
+- `docs/` (`CONCEPTS.md`, `ARCHITECTURE.md`, `assets/{banner,results_chart,pipeline}.svg`)
+- `records/*.json`, `protocol.md`, `pilot-results.md`, `pmopd-results.md`
 - `lfm3_mopd_with_trl.ipynb`
 
-## Intentionally excluded
+## Excluded
 
-- `runs/` (about 126 GB): model weights and GGUF exports, Hugging Face caches, virtual
-  environments, benchmark harness checkouts, and per-attempt logs. They are local
-  artifacts, not source.
-- Sealed holdout material: the frozen plan, private task content, per-task evidence, and
-  raw adapters. Only aggregate outcomes are reported in `pmopd-results.md`.
-- `.venv/` and other local environments.
+- `runs/`: local model snapshots, GGUF/Strata packs, adapter weights, and raw attempt logs.
+- Sealed holdout material: frozen test plan, private task content, per-task evidence, and raw adapters. Only aggregate outcomes are committed.
+- `.venv/` and local environment directories.
 
-Excluded artifacts are reproducible from the source here plus the pinned model and
-adapter revisions recorded in `protocol.md` and the result documents.
+Excluded artifacts are reproducible from this repository plus the pinned model revisions in [`protocol.md`](protocol.md) and [`records/`](records/).
