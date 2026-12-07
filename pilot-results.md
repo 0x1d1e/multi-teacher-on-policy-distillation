@@ -453,3 +453,10 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
 - **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
   - `pass@1` (8t/45s): **24/48 pub (50.0%) / 22/48 priv (45.8%)** — `coding 12/20` (+1), `commands 7/12` (+1), `debugging 3/16` (-1) (**+3/-2 = +1 net priv**, **new all-time `pass@1` high**).
   - `adaptive k=2` (16t/90s): **25/48 pub (52.1%) / 22/48 priv (45.8%)** — `coding 12/20`, `commands 7/12`, `debugging 3/16` (`+2/-3` vs Stage 4 `23/48`; loop penalty sharpened greedy `pass@1` to 22/48 while reducing attempt-2 exploration diversity).
+
+### Stage 7a Pass-Only Reward-Gated CAST vs Uniform (`records/stage7a-passonly-cast.json`) — CAST Retired
+- **Setup**: Filtered cached `strata-qwen4-scores` to the **48/120 passing rollouts** (`--reward-gate pass_only`), `lr=5e-6`, `--anchor-coefficient 0.1`, `--target-kl 0.05` (48 steps per arm, 240.8s).
+- **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`, `pass@1`)**:
+  - `uniform-dev`: **22/48 pub (45.8%) / 21/48 priv (43.8%)** — **`coding 13/20`** (+2 vs Stage 4), `commands 6/12`, `debugging 2/16` (`+3/-3` vs Stage 4 `21/48`).
+  - `cast-dev`: **21/48 pub (43.8%) / 19/48 priv (39.6%)** — `coding 12/20`, `commands 5/12`, `debugging 2/16` (`+1/-3` vs Stage 4 `21/48`, `-2` behind uniform).
+- **Decision**: Across 3/3 controlled ablations (Stages 5, 5b, 7a), CAST recorded 0 wins, 1 tie, and 2 losses (`-2`) against simpler uniform OPD. **CAST is formally retired** in favor of online DAPO-RLOO + capacity scaling (`r=64`) and simpler uniform/reward-gated objectives.
