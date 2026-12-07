@@ -438,3 +438,11 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
   - `uniform-dev` (`pass@1`, 8t/45s): **19/48 pub (39.6%) / 14/48 priv (29.2%)** — `coding 7/20`, `commands 6/12`, `debugging 1/16` (**-7 priv** vs Stage 4 init; exact tie on private with `cast-dev`, with `cast` ahead `+2 coding / +1 debugging` and behind `-3 commands`).
   - `cast-adaptive2` (`adaptive k=2`, 16t/90s): **25/48 pub (52.1%) / 17/48 priv (35.4%)** — `coding 9/20`, `commands 4/12`, `debugging 4/16` (**-6 priv** vs Stage 4 init; 8-task pub→priv generalization gap).
 - **Takeaway**: Both unanchored (`anchor_coefficient=0`) offline OPD arms at `lr=1e-5` regressed `-7 priv` from the Stage 4 DAPO-RLOO policy (`21/48` → `14/48`), indicating `lr=1e-5` without KL anchoring or outcome-reward gating overwrote DAPO gains.
+
+### Stage 5b KL-Anchored Low-LR Offline Strata Qwen4 CAST vs Uniform (`records/stage5b-cast-strata-lr2e6-kl01.json`)
+- **Init / Scores**: Reused exact cached `strata-qwen4-scores` (`d5ef3c63...`, 120 rollouts, 623 aligned actions) on `dapo-rloo-qwen4-s37` with `lr=2e-6` and Schulman k3 init-KL `--anchor-coefficient 0.1` (`cast-train-lr2e6-kl01`, 116 steps per arm, 643.0s).
+- **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
+  - `uniform-dev` (`pass@1`, 8t/45s): **23/48 pub (47.9%) / 21/48 priv (43.8%)** — `coding 11/20`, `commands 6/12`, `debugging 4/16` (**+7 priv** recovery over Stage 5 `14/48`; exact tie with Stage 4 `21/48`).
+  - `cast-dev` (`pass@1`, 8t/45s): **21/48 pub (43.8%) / 19/48 priv (39.6%)** — `coding 11/20`, `commands 6/12`, `debugging 2/16` (**+5 priv** recovery over Stage 5 `14/48`; `-2` vs uniform/Stage 4, both in `debugging`).
+  - `cast-adaptive2` (`adaptive k=2`, 16t/90s): **24/48 pub (50.0%) / 20/48 priv (41.7%)** — `coding 12/20`, `commands 6/12`, `debugging 2/16` (`+3` vs Stage 5 `17/48`, `-3` vs Stage 4 `23/48`).
+- **Takeaway**: Lowering LR (`1e-5 → 2e-6`) + adding `anchor_kl=0.1` fully eliminated the Stage 5 collapse (`14/48 → 21/48`), but un-gated offline teacher OPD (both uniform and CAST) still does not improve over Stage 4 DAPO-RLOO (`21/48`), and CAST's chunk-weighted teacher credit selectively degrades DAPO-learned `debugging` (`4/16 → 2/16`).
