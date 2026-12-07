@@ -121,27 +121,36 @@ def score_action(backend, action, chunk_tokens, *, with_entropy=False):
     return logps, entropy
 
 
-def credit_step(trainer, actions, behavior, advantages, *, anchor_coefficient: float = 0.0):
+def credit_step(trainer, actions, behavior, advantages, *, anchor_coefficient: float = 0.0, kl_out: dict | None = None):
     """Apply the cached OPD PPO objective normalized by aligned student tokens."""
     anchor = float(anchor_coefficient)
     if anchor < 0.0 or not math.isfinite(anchor):
         raise ValueError("anchor_coefficient must be finite and >= 0")
     scores = [torch.tensor((logps, credit), dtype=torch.float32, device=trainer.student.device)
               for logps, credit in zip(behavior, advantages, strict=True)]
+    kl_sums: list[float] = []
+    tok_counts: list[int] = []
 
     def chunk_loss(index, chunk, logits, targets):
         start = chunk * trainer.chunk_tokens
         logps, credit = scores[index][:, start:start + len(targets)]
         cur = _selected_logps(logits, targets)
         loss = _cached_opd_loss(cur, logps, credit)
+        log_r = (logps.detach() - cur).clamp(-20.0, 20.0)
+        kl = torch.expm1(log_r) - log_r
+        kl_val = kl.masked_fill(~cur.isfinite(), torch.nan).sum()
+        kl_sums.append(float(kl_val.detach().item()))
+        tok_counts.append(int(len(targets)))
         if anchor > 0.0:
-            log_r = (logps.detach() - cur).clamp(-20.0, 20.0)
-            kl = torch.expm1(log_r) - log_r
-            loss = loss + anchor * kl.masked_fill(~cur.isfinite(), torch.nan).sum()
+            loss = loss + anchor * kl_val
         return loss
 
     with trainer.student.execution_lock:
-        return trainer._update(
+        metrics = trainer._update(
             [(action, 1.0) for action in actions], sum(len(action.target_ids) for action in actions),
             chunk_loss=chunk_loss, training=False,
         )
+    if kl_out is not None:
+        total_toks = sum(tok_counts)
+        kl_out["mean_kl"] = (sum(kl_sums) / total_toks) if total_toks > 0 else 0.0
+    return metrics

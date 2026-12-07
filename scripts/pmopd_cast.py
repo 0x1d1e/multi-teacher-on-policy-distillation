@@ -405,6 +405,20 @@ def _behavior_scores(args, evidence, student, episodes):
     return behavior
 
 
+def _passed_task_ids(trajectories_dir: Path) -> set[str]:
+    results_path = trajectories_dir / "results.jsonl"
+    if not results_path.is_file():
+        raise ValueError(f"Expected {results_path} for --reward-gate pass_only")
+    passed: set[str] = set()
+    for line in results_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        if r.get("private_passed"):
+            passed.add(str(r["task_id"]))
+    return passed
+
+
 def _fit_arm(args, evidence, options, source, adapter, tokenizer, arm, episodes, behavior):
     _verify_adapter(adapter)
     student = _load_model(options, source, evidence, adapter=adapter, trainable=True)
@@ -413,26 +427,42 @@ def _fit_arm(args, evidence, options, source, adapter, tokenizer, arm, episodes,
         raise ValueError("Loaded LFM3 vocabulary or EOS IDs differ from the validated snapshot metadata")
     if behavior is None:
         behavior = _behavior_scores(args, evidence, student, episodes)
+    reward_gate = getattr(args, "reward_gate", "none")
+    passed_ids = _passed_task_ids(args.trajectories) if reward_gate == "pass_only" else None
+    anchor_coef = float(getattr(args, "anchor_coefficient", 0.0))
+    target_kl = getattr(args, "target_kl", None)
     trainer = ActionTrainer(student, learning_rate=args.learning_rate, chunk_tokens=args.chunk_tokens)
     exposure = {"optimizer_steps": 0, "target_tokens": 0, "prompt_tokens": 0}
     for row, frozen in zip(episodes, behavior, strict=True):
         accepted = _accepted(row)
+        gated_out = passed_ids is not None and str(row["task_id"]) not in passed_ids
+        should_step = bool(accepted) and not gated_out
         update = {"credit": arm, "source_row": row["source_row"], "task_id": row["task_id"],
-                  "optimizer_step": bool(accepted)}
-        if accepted:
+                  "optimizer_step": should_step, "gated_out": gated_out}
+        if should_step:
             actions = [_student_example(action) for action in accepted]
             advantages = [
                 credit_advantages(project_teacher_logps(action["teacher_logps"], action["shared_spans"]),
                                   score["logps"], score["entropy"], arm)
                 for action, score in zip(accepted, frozen, strict=True)
             ]
+            kl_info: dict[str, float] = {}
             metrics = credit_step(
                 trainer,
                 actions,
                 [score["logps"] for score in frozen],
                 advantages,
-                anchor_coefficient=float(getattr(args, "anchor_coefficient", 0.0)),
+                anchor_coefficient=anchor_coef,
+                kl_out=kl_info,
             )
+            mean_kl = kl_info.get("mean_kl", 0.0)
+            update["anchor_coefficient"] = anchor_coef
+            update["mean_kl"] = mean_kl
+            if target_kl is not None and target_kl > 0.0:
+                if mean_kl > 1.5 * target_kl:
+                    anchor_coef = min(10.0, max(1e-4, anchor_coef * 1.5 if anchor_coef > 0 else 0.05))
+                elif mean_kl < target_kl / 1.5 and anchor_coef > 0.0:
+                    anchor_coef = max(1e-4, anchor_coef / 1.5)
             exposure["optimizer_steps"] += 1
             exposure["target_tokens"] += metrics.target_tokens
             exposure["prompt_tokens"] += metrics.prompt_tokens
@@ -451,7 +481,7 @@ def _train(args, evidence, options, source, adapter, tokenizer, episodes, counts
                 "target_tokens": counts["aligned_student_tokens"], "prompt_tokens": counts["aligned_prompt_tokens"]}
     for arm in ARMS:
         arms[arm], behavior = _fit_arm(args, evidence, options, source, adapter, tokenizer, arm, scores, behavior)
-        if arms[arm]["exposure"] != expected:
+        if getattr(args, "reward_gate", "none") == "none" and arms[arm]["exposure"] != expected:
             raise ValueError(f"{arm} update exposure differs from the validated alignment")
         gc.collect()
         if torch.cuda.is_initialized():
@@ -547,6 +577,10 @@ def _parser():
     train.add_argument("--learning-rate", type=_positive_float, required=True)
     train.add_argument("--anchor-coefficient", type=float, default=0.0,
                        help="Schulman k3 KL penalty weight toward the frozen starting adapter (default: 0.0)")
+    train.add_argument("--target-kl", type=float, default=None,
+                       help="optional adaptive KL target; scales --anchor-coefficient up/down per step")
+    train.add_argument("--reward-gate", choices=("none", "pass_only"), default="none",
+                       help="outcome-conditioned gating on rollout trajectories (default: none)")
     return parser
 
 
