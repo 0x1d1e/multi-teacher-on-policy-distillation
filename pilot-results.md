@@ -429,3 +429,12 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
 - **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
   - `pass@1` (8t/45s): **22/48 pub (45.8%) / 20/48 priv (41.7%)** — `coding 11/20`, `commands 5/12`, `debugging 4/16` (`-1` priv vs Stage 4).
   - `adaptive k=2` (16t/90s): **25/48 pub (52.1%) / 23/48 priv (47.9%)** — `coding 12/20`, `commands 6/12`, `debugging 5/16` (exact tie on private `23/48` — binary-reward RLVR plateaued; next lever is dense token-level teacher credit via Offline Qwen4 CAST).
+
+### Stage 5 Offline Strata Qwen4-35B-A3B CAST vs Uniform Credit OPD (`records/stage5-cast-strata-v1.json`)
+- **Init**: `dapo-rloo-qwen4-s37` (`21/48` `pass@1`, `23/48` `adaptive k=2`) on fixed 120-episode `v2 train` rollouts (`rollouts-train-120`).
+- **Teacher Scoring (`strata-qwen4-scores`, offline local Strata `Qwen4-35B-A3B` Q4_K_M `trunk40`, 509.2s)**: 120/120 rollouts, **623/666** aligned actions, **33,215** student tokens / **32,501** scored teacher tokens (43 actions excluded by byte-alignment visible nonspecial token rule).
+- **Training (`cast-train-lr1e5`, `lr=1e-5`, `anchor_coefficient=0`, 116 steps per arm, 694.8s)**:
+  - `cast-dev` (`pass@1`, 8t/45s): **17/48 pub (35.4%) / 14/48 priv (29.2%)** — `coding 9/20`, `commands 3/12`, `debugging 2/16` (**-7 priv** vs Stage 4 init).
+  - `uniform-dev` (`pass@1`, 8t/45s): **19/48 pub (39.6%) / 14/48 priv (29.2%)** — `coding 7/20`, `commands 6/12`, `debugging 1/16` (**-7 priv** vs Stage 4 init; exact tie on private with `cast-dev`, with `cast` ahead `+2 coding / +1 debugging` and behind `-3 commands`).
+  - `cast-adaptive2` (`adaptive k=2`, 16t/90s): **25/48 pub (52.1%) / 17/48 priv (35.4%)** — `coding 9/20`, `commands 4/12`, `debugging 4/16` (**-6 priv** vs Stage 4 init; 8-task pub→priv generalization gap).
+- **Takeaway**: Both unanchored (`anchor_coefficient=0`) offline OPD arms at `lr=1e-5` regressed `-7 priv` from the Stage 4 DAPO-RLOO policy (`21/48` → `14/48`), indicating `lr=1e-5` without KL anchoring or outcome-reward gating overwrote DAPO gains.

@@ -1,0 +1,236 @@
+{
+  "stage": "stage5-cast-strata-v1",
+  "init_adapter": "runs/stage4-dapo-v1/dapo-rloo-qwen4-s37/adapter",
+  "trajectories": "runs/stage5-cast-dgx-v1/rollouts-train-120",
+  "teacher": {
+    "backend": "strata_logpos",
+    "config": "runs/strata/qwen4_config.json",
+    "model": "Qwen4-35B-A3B (Q4_K_M trunk40)",
+    "revision": "849378c8db0d4537b7c6731738147378729d8920",
+    "score_run": "runs/stage5-cast-strata-v1/strata-qwen4-scores",
+    "elapsed_seconds": 509.2141892890213,
+    "summary": {
+      "fit": {
+        "aligned_actions": 623,
+        "aligned_bytes": 116847,
+        "aligned_prompt_tokens": 426693,
+        "aligned_spans": 31749,
+        "aligned_student_tokens": 33215,
+        "empty_rollouts": 4,
+        "excluded_actions_by_reason": {
+          "teacher_bytes: Byte alignment requires visible nonspecial added tokens": 43
+        },
+        "excluded_student_tokens_after_eos": 3083,
+        "recorded_actions": 666,
+        "recorded_tokens": 36964,
+        "rollouts": 120,
+        "scored_teacher_tokens": 32501,
+        "terminal_student_eos_dropped": 666
+      },
+      "resumed_episodes": 25,
+      "scores": {
+        "path": "teacher_scores.jsonl",
+        "sha256": "52e14a263722261d121af6eff88b6b8dadd3c78dc61b24a03d43949ab24efdf2"
+      },
+      "scoring_backend": "strata_logpos"
+    }
+  },
+  "algorithm": {
+    "name": "Offline Qwen4-35B-A3B CAST vs Uniform Credit OPD",
+    "learning_rate": 1e-05,
+    "anchor_coefficient": 0,
+    "credit_chunk_tokens": 6,
+    "ratio_bounds": [
+      0.8,
+      1.2
+    ],
+    "optimizer_steps": 116
+  },
+  "student_train": {
+    "base_model_revision": "f382538cba9c99c6706a608e91c567c7b530b751",
+    "run_dir": "runs/stage5-cast-strata-v1/cast-train-lr1e5",
+    "elapsed_seconds": 694.8459582909709,
+    "summary": {
+      "arms": {
+        "cast": {
+          "adapter": {
+            "path": "/home/kosal/mopd/runs/stage5-cast-strata-v1/cast-train-lr1e5/cast/adapter",
+            "sha256": {
+              "adapter_config.json": "2089dfa49a59e36672fee08e6e7f278c2e4acb7944e7beb83074d0815a9ec1ab",
+              "adapter_model.safetensors": "53e8068be59886d752481538c7adf5ba6eeea6bab6aa24892b0c05ea377fb5ea"
+            }
+          },
+          "exposure": {
+            "behavior_sha256": "bc4a497627bd4446368568a0f17f562974112dc11fe42fa3c4cce36369ddf423",
+            "optimizer_steps": 116,
+            "prompt_tokens": 426693,
+            "scores_sha256": "52e14a263722261d121af6eff88b6b8dadd3c78dc61b24a03d43949ab24efdf2",
+            "target_tokens": 33215
+          }
+        },
+        "uniform": {
+          "adapter": {
+            "path": "/home/kosal/mopd/runs/stage5-cast-strata-v1/cast-train-lr1e5/uniform/adapter",
+            "sha256": {
+              "adapter_config.json": "2089dfa49a59e36672fee08e6e7f278c2e4acb7944e7beb83074d0815a9ec1ab",
+              "adapter_model.safetensors": "2394e4567c70656076ef542f823ea3d83f4ce7daed88b4715259c40318ac0cdb"
+            }
+          },
+          "exposure": {
+            "behavior_sha256": "bc4a497627bd4446368568a0f17f562974112dc11fe42fa3c4cce36369ddf423",
+            "optimizer_steps": 116,
+            "prompt_tokens": 426693,
+            "scores_sha256": "52e14a263722261d121af6eff88b6b8dadd3c78dc61b24a03d43949ab24efdf2",
+            "target_tokens": 33215
+          }
+        }
+      },
+      "behavior": {
+        "path": "behavior_scores.jsonl",
+        "sha256": "bc4a497627bd4446368568a0f17f562974112dc11fe42fa3c4cce36369ddf423"
+      },
+      "fit": {
+        "aligned_actions": 623,
+        "aligned_bytes": 116847,
+        "aligned_prompt_tokens": 426693,
+        "aligned_spans": 31749,
+        "aligned_student_tokens": 33215,
+        "empty_rollouts": 4,
+        "excluded_actions_by_reason": {
+          "teacher_bytes: Byte alignment requires visible nonspecial added tokens": 43
+        },
+        "excluded_student_tokens_after_eos": 3083,
+        "recorded_actions": 666,
+        "recorded_tokens": 36964,
+        "rollouts": 120,
+        "scored_teacher_tokens": 32501,
+        "terminal_student_eos_dropped": 666
+      }
+    }
+  },
+  "evaluations": {
+    "cast_pass@1": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 9,
+          "public_passed": 12,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 3,
+          "public_passed": 3,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 2,
+          "public_passed": 2,
+          "total": 16
+        }
+      },
+      "private_passed": 14,
+      "public_passed": 17,
+      "run_dir": "runs/stage5-cast-strata-v1/cast-dev",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "pass@1": {
+            "budget_exhausted_attempts": 5,
+            "budget_exhausted_tasks": 5,
+            "candidates": 48,
+            "generated_tokens": 15461,
+            "peak_vram_bytes": 2475483648,
+            "prompt_tokens": 151987,
+            "seconds": 890.6435901329387,
+            "selected_private_pass_rate": 0.2916666666666667,
+            "selected_public_pass_rate": 0.3541666666666667,
+            "task_count": 48,
+            "wall_overrun_tasks": 5
+          }
+        }
+      },
+      "total": 48
+    },
+    "cast_adaptive2": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 9,
+          "public_passed": 12,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 4,
+          "public_passed": 7,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 4,
+          "public_passed": 6,
+          "total": 16
+        }
+      },
+      "private_passed": 17,
+      "public_passed": 25,
+      "run_dir": "runs/stage5-cast-strata-v1/cast-adaptive2",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "adaptive": {
+            "budget_exhausted_attempts": 11,
+            "budget_exhausted_tasks": 6,
+            "candidates": 79,
+            "generated_tokens": 26453,
+            "peak_vram_bytes": 2500663808,
+            "prompt_tokens": 274911,
+            "seconds": 1511.9271270843456,
+            "selected_private_pass_rate": 0.3541666666666667,
+            "selected_public_pass_rate": 0.5208333333333334,
+            "task_count": 48,
+            "wall_overrun_tasks": 6
+          }
+        }
+      },
+      "total": 48
+    },
+    "uniform_pass@1": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 7,
+          "public_passed": 12,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 6,
+          "public_passed": 6,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 1,
+          "public_passed": 1,
+          "total": 16
+        }
+      },
+      "private_passed": 14,
+      "public_passed": 19,
+      "run_dir": "runs/stage5-cast-strata-v1/uniform-dev",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "pass@1": {
+            "budget_exhausted_attempts": 6,
+            "budget_exhausted_tasks": 6,
+            "candidates": 48,
+            "generated_tokens": 14683,
+            "peak_vram_bytes": 2483476992,
+            "prompt_tokens": 143524,
+            "seconds": 862.0476334170671,
+            "selected_private_pass_rate": 0.2916666666666667,
+            "selected_public_pass_rate": 0.3958333333333333,
+            "task_count": 48,
+            "wall_overrun_tasks": 6
+          }
+        }
+      },
+      "total": 48
+    }
+  }
+}
