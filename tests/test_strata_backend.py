@@ -92,3 +92,27 @@ def test_remote_openai_logprob_scorer(tmp_path) -> None:
         with RemoteOpenAILogprobScorer("radixark-qwen4-35b-a3b-nvfp4", models_json=mj) as scorer:
             lps = scorer.score_action([10, 11], [12, 13])
     assert lps == [-0.5, -0.25]
+
+
+def test_contamination_screener_and_gate(tmp_path) -> None:
+    from mopd.contamination import ContaminationScreener
+    from scripts.eval_external_gate import build_v2_test_commands
+
+    screener = ContaminationScreener(
+        holdout_ids=["swe_task_9999"],
+        holdout_texts=["def unique_holdout_function_alpha(x, y): return x * y + 123456789"],
+        ngram_size=6,
+    )
+    assert screener.match_reason("working on swe_task_9999 today") == "holdout_id:swe_task_9999"
+    assert screener.match_reason("here is def unique_holdout_function_alpha(x, y): return x * y + 123456789") == "ngram_6_overlap"
+    assert screener.match_reason("completely unrelated clean repair snippet") is None
+
+    cmds = build_v2_test_commands(
+        python_bin="python3",
+        model_dir=tmp_path / "model",
+        adapter_dir=tmp_path / "adapter",
+        out_dir=tmp_path / "out",
+    )
+    assert len(cmds) == 2
+    assert "--split" in cmds[0] and "test" in cmds[0]
+    assert "--policy" in cmds[1] and "adaptive" in cmds[1]

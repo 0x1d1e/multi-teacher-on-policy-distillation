@@ -281,17 +281,8 @@ def _score(args, evidence, options, source, adapter, episodes, counts):
                 evidence.append(SCORES, row)
         _verify_adapter(adapter)
         return {"scores": _artifact(evidence, SCORES), "fit": counts, "scoring_backend": "remote_openai_echo"}
-    remote_model = getattr(args, "remote_model", None)
     strata_config = getattr(args, "strata_config", None)
-    if remote_model is not None:
-        teacher_path = args.teacher_snapshot.resolve(strict=True)
-        teacher = {
-            "id": str(teacher_path),
-            "revision": getattr(args, "teacher_revision", None) or "remote_openai",
-            "local_files_only": True,
-            "remote_model": remote_model,
-        }
-    elif strata_config is not None:
+    if strata_config is not None:
         from mopd.strata_backend import StrataLogprobScorer
 
         with StrataLogprobScorer(strata_config, short_read=getattr(args, "strata_short_read", 1024)) as scorer:
@@ -411,6 +402,13 @@ def _run(args, evidence):
     student = _snapshot(args.student_snapshot, STUDENT_REVISION)
     remote_model = getattr(args, "remote_model", None)
     strata_config = getattr(args, "strata_config", None)
+    def _tok_hashes(tpath: Path) -> dict[str, str]:
+        return {
+            name: _sha256(tpath / name)
+            for name in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja")
+            if (tpath / name).is_file()
+        }
+
     if remote_model is not None:
         teacher_path = args.teacher_snapshot.resolve(strict=True)
         teacher = {
@@ -418,6 +416,7 @@ def _run(args, evidence):
             "revision": getattr(args, "teacher_revision", None) or "remote_openai",
             "local_files_only": True,
             "remote_model": remote_model,
+            "tokenizer_sha256": _tok_hashes(teacher_path),
         }
     elif strata_config is not None:
         cfg_path = strata_config.resolve(strict=True)
@@ -428,6 +427,7 @@ def _run(args, evidence):
             "local_files_only": True,
             "strata_config": str(cfg_path),
             "strata_config_sha256": _sha256(cfg_path),
+            "tokenizer_sha256": _tok_hashes(teacher_path),
         }
     else:
         teacher = _snapshot(args.teacher_snapshot, TEACHER_REVISION)
