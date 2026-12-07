@@ -460,3 +460,11 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
   - `uniform-dev`: **22/48 pub (45.8%) / 21/48 priv (43.8%)** — **`coding 13/20`** (+2 vs Stage 4), `commands 6/12`, `debugging 2/16` (`+3/-3` vs Stage 4 `21/48`).
   - `cast-dev`: **21/48 pub (43.8%) / 19/48 priv (39.6%)** — `coding 12/20`, `commands 5/12`, `debugging 2/16` (`+1/-3` vs Stage 4 `21/48`, `-2` behind uniform).
 - **Decision**: Across 3/3 controlled ablations (Stages 5, 5b, 7a), CAST recorded 0 wins, 1 tie, and 2 losses (`-2`) against simpler uniform OPD. **CAST is formally retired** in favor of online DAPO-RLOO + capacity scaling (`r=64`) and simpler uniform/reward-gated objectives.
+
+### Stage 7b LoRA Capacity Scaling `r=64, alpha=128` (`records/stage7b-lora-r64.json`)
+- **Setup**: Scaled LoRA rank `r=16 → 64`, `alpha=32 → 128` on identical Stage 3 199 Qwen4-35B traces (`lr=5e-5`, `base_kl=0.1`, 552.8s, **3.79 GiB** peak VRAM), followed by 64 steps online DAPO-RLOO + GRESO + `loop_penalty=0.25` (3.76 GiB peak VRAM).
+- **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
+  - `sft-r64-dev` (`pass@1`): **16/48 pub / 14/48 priv (29.2%)** — `coding 9/20`, `commands 4/12`, `debugging 1/16` (**-3 priv** vs Stage 3 `r=16` SFT `17/48`).
+  - `dapo-r64-dev` (`pass@1`): **18/48 pub / 16/48 priv (33.3%)** — `coding 12/20`, `commands 4/12`, `debugging 0/16` (**-6 priv** vs Stage 6 `r=16` `22/48`).
+  - `dapo-r64-adaptive2` (`adaptive k=2`): **20/48 pub / 17/48 priv (35.4%)** — `coding 12/20`, `commands 5/12`, `debugging 0/16` (**-6 priv** vs Stage 4 `r=16` `23/48`).
+- **Takeaway**: 4× LoRA capacity (`r=64`) overfits on 199 SFT traces; data diversity and real failure-recovery volume—not adapter rank at 199 examples—is the binding bottleneck. Keep `r=16` until training corpus scales well past 1K verified traces.

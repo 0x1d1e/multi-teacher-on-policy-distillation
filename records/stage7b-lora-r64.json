@@ -1,0 +1,178 @@
+{
+  "stage": "stage7b-lora-r64",
+  "hypothesis": "Scale LoRA capacity from r=16/alpha=32 to r=64/alpha=128 on 199 Qwen4 traces + 64 DAPO steps",
+  "verdict": "overfit_at_199_traces",
+  "lora_config": {
+    "r": 64,
+    "lora_alpha": 128
+  },
+  "sft_train": {
+    "run_dir": "runs/stage7b-lora-r64/sft-r64-basekl-lr5e5",
+    "elapsed_seconds": 552.783170507988,
+    "summary": {
+      "adapter": {
+        "path": "/home/kosal/mopd/runs/stage7b-lora-r64/sft-r64-basekl-lr5e5/adapter",
+        "sha256": {
+          "adapter_config.json": "c4fd5c0b3bdbcb21240971d3798af9905be43c7b86d0e674721dbb883e006894",
+          "adapter_model.safetensors": "2da2b4c77da0cefe775ef8c12b359b75fcc77a97eee917e7dc5ffb865e76fb9f"
+        }
+      },
+      "base_kl": {
+        "loss": 0.2210175416289839,
+        "teacher_seconds": 105.24219138336181
+      },
+      "optimizer_steps": 199,
+      "peak_vram_bytes": 4065136128,
+      "prompt_tokens": 638734,
+      "skipped_steps": 0,
+      "steps": 199,
+      "target_tokens": 49631,
+      "training_seconds": 546.885280626826
+    }
+  },
+  "dapo_train": {
+    "run_dir": "runs/stage7b-lora-r64/dapo-r64-s37",
+    "elapsed_seconds": 6843.24471042701,
+    "summary": {
+      "adapter": {
+        "path": "/home/kosal/mopd/runs/stage7b-lora-r64/dapo-r64-s37/adapter",
+        "sha256": {
+          "adapter_config.json": "7c110948c15f6b6a85c8db802fb746ae5cb3fee1728a1ed714c6c8f5203f6a61",
+          "adapter_model.safetensors": "9944c026632ce21621fae2bd4f815f047b4d318613578d7ee0b2dbe169a37c31"
+        }
+      },
+      "optimizer_steps": 64,
+      "peak_vram_bytes": 4032440320,
+      "prompt_tokens": 1017605,
+      "skipped_steps": 0,
+      "steps": 64,
+      "target_tokens": 86731,
+      "training_seconds": 1024.6420623294543
+    }
+  },
+  "evaluations": {
+    "sft_pass@1": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 9,
+          "public_passed": 11,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 4,
+          "public_passed": 4,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 1,
+          "public_passed": 1,
+          "total": 16
+        }
+      },
+      "private_passed": 14,
+      "public_passed": 16,
+      "run_dir": "runs/stage7b-lora-r64/sft-r64-dev",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "pass@1": {
+            "budget_exhausted_attempts": 6,
+            "budget_exhausted_tasks": 6,
+            "candidates": 48,
+            "generated_tokens": 17329,
+            "peak_vram_bytes": 2688488960,
+            "prompt_tokens": 156088,
+            "seconds": 953.1751944408752,
+            "selected_private_pass_rate": 0.2916666666666667,
+            "selected_public_pass_rate": 0.3333333333333333,
+            "task_count": 48,
+            "wall_overrun_tasks": 6
+          }
+        }
+      },
+      "total": 48
+    },
+    "dapo_pass@1": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 12,
+          "public_passed": 13,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 4,
+          "public_passed": 4,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 0,
+          "public_passed": 1,
+          "total": 16
+        }
+      },
+      "private_passed": 16,
+      "public_passed": 18,
+      "run_dir": "runs/stage7b-lora-r64/dapo-r64-dev",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "pass@1": {
+            "budget_exhausted_attempts": 4,
+            "budget_exhausted_tasks": 4,
+            "candidates": 48,
+            "generated_tokens": 15968,
+            "peak_vram_bytes": 2672102912,
+            "prompt_tokens": 147878,
+            "seconds": 877.4474273642991,
+            "selected_private_pass_rate": 0.3333333333333333,
+            "selected_public_pass_rate": 0.375,
+            "task_count": 48,
+            "wall_overrun_tasks": 4
+          }
+        }
+      },
+      "total": 48
+    },
+    "dapo_adaptive2": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 12,
+          "public_passed": 13,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 5,
+          "public_passed": 5,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 0,
+          "public_passed": 2,
+          "total": 16
+        }
+      },
+      "private_passed": 17,
+      "public_passed": 20,
+      "run_dir": "runs/stage7b-lora-r64/dapo-r64-adaptive2",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "adaptive": {
+            "budget_exhausted_attempts": 11,
+            "budget_exhausted_tasks": 7,
+            "candidates": 78,
+            "generated_tokens": 31192,
+            "peak_vram_bytes": 2673282560,
+            "prompt_tokens": 267317,
+            "seconds": 1710.3890153977554,
+            "selected_private_pass_rate": 0.3541666666666667,
+            "selected_public_pass_rate": 0.4166666666666667,
+            "task_count": 48,
+            "wall_overrun_tasks": 7
+          }
+        }
+      },
+      "total": 48
+    }
+  }
+}
