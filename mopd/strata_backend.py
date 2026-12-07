@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import suppress
 from http.client import HTTPConnection
 import json
+import urllib.error
 import urllib.request
 import math
 import os
@@ -412,6 +413,14 @@ class RemoteOpenAILogprobScorer:
                 if any(not math.isfinite(x) or x > 1e-4 for x in out):
                     raise RuntimeError("Remote echo returned invalid non-finite or positive logprobs")
                 return [min(0.0, x) for x in out]
+            except urllib.error.HTTPError as err:
+                try:
+                    err_body = err.read().decode("utf-8", errors="replace").strip()[:400]
+                except Exception:
+                    err_body = ""
+                last_err = RuntimeError(f"HTTP Error {err.code}: {err.reason}" + (f" | {err_body}" if err_body else ""))
+                if attempt + 1 < self.max_retries:
+                    sleep(min(45.0, 3.0 * (2 ** attempt)))
             except Exception as err:
                 last_err = err
                 if attempt + 1 < self.max_retries:

@@ -267,20 +267,61 @@ def _verify_adapter(adapter):
         raise ValueError("Starting adapter changed during the ablation")
 
 
+def _load_resume_cache(path: Path | None) -> dict[tuple, list[list[float]]]:
+    if path is None:
+        return {}
+    cache: dict[tuple, list[list[float]]] = {}
+    for line in path.resolve(strict=True).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        acc = _accepted(row)
+        if any("teacher_logps" not in a for a in acc):
+            continue
+        key = (
+            row.get("source_row"),
+            row.get("task_id"),
+            tuple((tuple(a["teacher_prompt_ids"]), tuple(a["teacher_target_ids"])) for a in acc),
+        )
+        logps_list = [a["teacher_logps"] for a in acc]
+        for a, lp in zip(acc, logps_list, strict=True):
+            validate_logps(lp, len(a["teacher_target_ids"]))
+        cache[key] = logps_list
+    return cache
+
+
 def _score(args, evidence, options, source, adapter, episodes, counts):
+    resume_cache = _load_resume_cache(getattr(args, "resume_from", None))
     remote_model = getattr(args, "remote_model", None)
     if remote_model is not None:
         from mopd.strata_backend import RemoteOpenAILogprobScorer
 
+        resumed = 0
         with RemoteOpenAILogprobScorer(remote_model, models_json=getattr(args, "models_json", "~/.pi/agent/models.json")) as scorer:
             for row in episodes:
-                for action in _accepted(row):
-                    logps = scorer.score_action(action["teacher_prompt_ids"], action["teacher_target_ids"])
-                    validate_logps(logps, len(action["teacher_target_ids"]))
-                    action["teacher_logps"] = logps
+                acc = _accepted(row)
+                key = (
+                    row.get("source_row"),
+                    row.get("task_id"),
+                    tuple((tuple(a["teacher_prompt_ids"]), tuple(a["teacher_target_ids"])) for a in acc),
+                )
+                cached = resume_cache.get(key)
+                if cached is not None:
+                    for action, logps in zip(acc, cached, strict=True):
+                        validate_logps(logps, len(action["teacher_target_ids"]))
+                        action["teacher_logps"] = logps
+                    resumed += 1
+                else:
+                    for action in acc:
+                        logps = scorer.score_action(action["teacher_prompt_ids"], action["teacher_target_ids"])
+                        validate_logps(logps, len(action["teacher_target_ids"]))
+                        action["teacher_logps"] = logps
                 evidence.append(SCORES, row)
         _verify_adapter(adapter)
-        return {"scores": _artifact(evidence, SCORES), "fit": counts, "scoring_backend": "remote_openai_echo"}
+        out = {"scores": _artifact(evidence, SCORES), "fit": counts, "scoring_backend": "remote_openai_echo"}
+        if resumed:
+            out["resumed_episodes"] = resumed
+        return out
     strata_config = getattr(args, "strata_config", None)
     if strata_config is not None:
         from mopd.strata_backend import StrataLogprobScorer
@@ -476,6 +517,8 @@ def _parser():
                            help="optional revision label when scoring via --strata-config")
     score.add_argument("--strata-short-read", type=_positive_int, default=1024,
                        help="resident strata --serve --short-read window size")
+    score.add_argument("--resume-from", type=Path, default=None,
+                       help="optional partial teacher_scores.jsonl from a prior run to reuse verified episode scores")
     train.add_argument("--score-run", type=Path, required=True)
     train.add_argument("--score-manifest-sha256", required=True, help="manifest digest printed by score")
     train.add_argument("--learning-rate", type=_positive_float, required=True)
