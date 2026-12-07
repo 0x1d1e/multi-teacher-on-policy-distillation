@@ -347,6 +347,8 @@ def _parser():
                                  help="GRESO zero-variance streak threshold to stochastically skip tasks (0 disables)")
             command.add_argument("--greso-keep-prob", type=float, default=0.15,
                                  help="GRESO keep probability once a task hits --greso-streak")
+            command.add_argument("--task-offset", type=int, default=0,
+                                 help="starting fixture offset for resuming RL on unseen train tasks")
 
     report = stages.add_parser("report", help="print summaries for completed runs")
     report.add_argument("run_dirs", type=Path, nargs="+")
@@ -1327,7 +1329,7 @@ def _training(args, evidence):
         if args.stage == "rl"
         else None
     )
-    rl_cursor = 0
+    rl_cursor = max(0, int(getattr(args, "task_offset", 0)))
     for index in range(args.steps):
         metadata = {}
         if live:
