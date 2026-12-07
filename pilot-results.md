@@ -422,3 +422,10 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
 - **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
   - `pass@1` (8t/45s): **23/48 pub (47.9%) / 21/48 priv (43.8%)** — `coding 11/20`, `commands 6/12`, **`debugging 4/16`** (**+4 priv** over Stage 3 `pass@1`).
   - `adaptive k=2` (16t/90s): **26/48 pub (54.2%) / 23/48 priv (47.9%)** — `coding 12/20`, `commands 6/12`, **`debugging 5/16`** (**+4 priv** over Stage 3 `adaptive k=2`, **+109%** vs original `11/48` anchor).
+
+### Stage 4b Scaled DAPO-RLOO + GRESO (`records/stage4b-dapo-v2.json`)
+- **Init**: `dapo-rloo-qwen4-s37` (`21/48` `pass@1`, `23/48` `adaptive k=2`).
+- **Training (`dapo-rloo-qwen4-s137-96`, `--task-offset 48`, 96 unseen steps, `g=4`, `t=0.8`, `lr=5e-6`, seed 137)**: **96/96 active steps** (`skipped_steps=0`), 1,464.5s, **2.99 GiB** peak VRAM.
+- **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
+  - `pass@1` (8t/45s): **22/48 pub (45.8%) / 20/48 priv (41.7%)** — `coding 11/20`, `commands 5/12`, `debugging 4/16` (`-1` priv vs Stage 4).
+  - `adaptive k=2` (16t/90s): **25/48 pub (52.1%) / 23/48 priv (47.9%)** — `coding 12/20`, `commands 6/12`, `debugging 5/16` (exact tie on private `23/48` — binary-reward RLVR plateaued; next lever is dense token-level teacher credit via Offline Qwen4 CAST).
