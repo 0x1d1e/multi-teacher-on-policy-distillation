@@ -25,7 +25,10 @@ _FAIL_OBS_RE = re.compile(
     r"|FAILED|AssertionError|SyntaxError|ImportError|ModuleNotFoundError|error\[E\d+\]|FAIL\s+)",
     re.MULTILINE,
 )
-_PASS_OBS_RE = re.compile(r"(?:\b\d+\s+passed\b|exit code 0|\bPASS\b|\bok\b|0 failed)", re.IGNORECASE)
+_PASS_OBS_RE = re.compile(
+    r"(?:\b[1-9]\d*\s+passed\b|test result:\s*ok\b|^OK(?:\s|\(|$)|Command exited with code 0\b|exit code 0\b|\b0 failed\b|^\s*PASS(?:\s|$))",
+    re.MULTILINE,
+)
 _REPO_PREFIX_RE = re.compile(r"^(/home/kosal/[A-Za-z0-9._-]+)(?:/|$)")
 
 
@@ -201,7 +204,7 @@ def _mine_session(path: Path, stats: Counter) -> list[dict[str, Any]]:
             jk, _, jobs, jfail = turns[j]
             if jk in ("edit", "write") and not jfail and fix_idx is None:
                 fix_idx = j
-            elif jk == "exec" and not jfail and _PASS_OBS_RE.search(jobs):
+            elif fix_idx is not None and jk == "exec" and not jfail and not _FAIL_OBS_RE.search(jobs) and _PASS_OBS_RE.search(jobs):
                 pass_idx = j
                 break
         if fix_idx is not None and pass_idx is not None:

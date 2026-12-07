@@ -171,6 +171,8 @@ def _model_options(parser, *, adapters=False, action_grammar=False, native_tools
         action_format.add_argument("--native-tools", action="store_true", help="use the checkpoint's native tool-call template")
     if adapters:
         parser.add_argument("--adapter", type=Path, help="local PEFT adapter directory")
+        parser.add_argument("--lora-rank", type=_positive_int, default=None, help="LoRA rank when initializing a new adapter (default: 16)")
+        parser.add_argument("--lora-alpha", type=_positive_int, default=None, help="LoRA alpha when initializing a new adapter (default: 32)")
 
 
 def _task_options(parser):
@@ -403,6 +405,10 @@ def _load_model(args, source, evidence, *, adapter=None, trainable=False):
     constrain_actions = getattr(args, "constrain_actions", False)
     native_tools = getattr(args, "native_tools", False)
     capture = {"record_sampled_logps": True} if getattr(args, "record_sampled_logps", False) else {}
+    if getattr(args, "lora_rank", None) is not None:
+        capture["lora_rank"] = int(args.lora_rank)
+    if getattr(args, "lora_alpha", None) is not None:
+        capture["lora_alpha"] = int(args.lora_alpha)
     backend = ModelBackend(
         source["id"], revision=source["revision"], local_files_only=source["local_files_only"],
         quantize=args.quantization == "4bit", device=args.device,
