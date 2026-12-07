@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import suppress
 from http.client import HTTPConnection
 import json
+import urllib.request
 import math
 import os
 from pathlib import Path
@@ -342,3 +343,77 @@ class StrataLogprobScorer:
             raw = f.read().decode("utf-8", errors="replace")
         return parse_strata_logpos(raw, len(prompt_ids), target_ids)
 
+
+
+class RemoteOpenAILogprobScorer:
+    """Score exact teacher-forced action logprobs via an OpenAI-compatible /completions echo endpoint."""
+
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        models_json: str | Path = "~/.pi/agent/models.json",
+        timeout: float = 60.0,
+        max_retries: int = 3,
+    ) -> None:
+        self.model_id = str(model_id)
+        self.models_json = Path(models_json).expanduser().resolve()
+        self.timeout = float(timeout)
+        self.max_retries = int(max_retries)
+        cfg = json.loads(self.models_json.read_text())
+        base_url = None
+        api_key = None
+        for pval in (cfg.get("providers") or {}).values():
+            for m in (pval.get("models") or []):
+                if m.get("id") == self.model_id:
+                    base_url = pval.get("baseUrl")
+                    api_key = pval.get("apiKey")
+                    break
+            if base_url is not None:
+                break
+        if not base_url:
+            raise ValueError(f"Model {self.model_id!r} not found in {self.models_json}")
+        self._endpoint = str(base_url).rstrip("/") + "/completions"
+        self._headers = {"Content-Type": "application/json"}
+        if api_key:
+            self._headers["Authorization"] = f"Bearer {api_key}"
+
+    def __enter__(self) -> RemoteOpenAILogprobScorer:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def score_action(self, prompt_ids: list[int], target_ids: list[int]) -> list[float]:
+        if not prompt_ids or not target_ids:
+            raise ValueError("prompt_ids and target_ids must be non-empty")
+        payload = json.dumps(
+            {
+                "model": self.model_id,
+                "prompt": list(prompt_ids) + list(target_ids),
+                "max_tokens": 1,
+                "echo": True,
+                "logprobs": 1,
+                "temperature": 0,
+            }
+        ).encode("utf-8")
+        last_err: Exception | None = None
+        for attempt in range(self.max_retries):
+            req = urllib.request.Request(self._endpoint, data=payload, headers=self._headers, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                lp = body["choices"][0]["logprobs"]["token_logprobs"]
+                start = len(prompt_ids)
+                stop = start + len(target_ids)
+                if len(lp) < stop:
+                    raise RuntimeError(f"Remote echo returned {len(lp)} logprobs, expected >= {stop}")
+                out = [float(x) for x in lp[start:stop]]
+                if any(not math.isfinite(x) or x > 1e-4 for x in out):
+                    raise RuntimeError("Remote echo returned invalid non-finite or positive logprobs")
+                return [min(0.0, x) for x in out]
+            except Exception as err:
+                last_err = err
+                if attempt + 1 < self.max_retries:
+                    sleep(1.5 * (attempt + 1))
+        raise RuntimeError(f"RemoteOpenAILogprobScorer failed after {self.max_retries} attempts: {last_err}") from last_err

@@ -66,3 +66,29 @@ class StrataBackendTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_remote_openai_logprob_scorer(tmp_path) -> None:
+    import json
+    from unittest.mock import MagicMock, patch
+    from mopd.strata_backend import RemoteOpenAILogprobScorer
+
+    mj = tmp_path / "models.json"
+    mj.write_text(json.dumps({
+        "providers": {
+            "dgx": {
+                "baseUrl": "http://example.local:8010",
+                "apiKey": "secret-not-logged",
+                "models": [{"id": "radixark-qwen4-35b-a3b-nvfp4"}],
+            }
+        }
+    }))
+    fake_resp = MagicMock()
+    fake_resp.__enter__.return_value = fake_resp
+    fake_resp.read.return_value = json.dumps({
+        "choices": [{"logprobs": {"token_logprobs": [None, -1.2, -0.5, -0.25, -0.1]}}]
+    }).encode()
+    with patch("urllib.request.urlopen", return_value=fake_resp):
+        with RemoteOpenAILogprobScorer("radixark-qwen4-35b-a3b-nvfp4", models_json=mj) as scorer:
+            lps = scorer.score_action([10, 11], [12, 13])
+    assert lps == [-0.5, -0.25]

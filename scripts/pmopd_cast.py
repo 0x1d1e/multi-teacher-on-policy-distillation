@@ -91,20 +91,33 @@ def _snapshot(path, revision):
 def _tokenizer_policy(source, model_type, *, student=False):
     from transformers import AutoConfig, AutoTokenizer, GenerationConfig
 
-    path = source["id"]
-    config = AutoConfig.from_pretrained(path, local_files_only=True, trust_remote_code=False)
-    if config.model_type != model_type:
-        raise ValueError(f"Expected {model_type} at {path}, got {config.model_type}")
-    tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, trust_remote_code=False)
-    if student:
-        generation = GenerationConfig.from_pretrained(path, local_files_only=True)
-    else:
-        generation = GenerationConfig.from_model_config(config)
-    eos = generation.eos_token_id
+    path = Path(source["id"])
+    try:
+        config = AutoConfig.from_pretrained(str(path), local_files_only=True, trust_remote_code=False)
+        found_type = config.model_type
+        vocab_size = config.get_text_config().vocab_size
+        generation = (
+            GenerationConfig.from_pretrained(str(path), local_files_only=True)
+            if student
+            else GenerationConfig.from_model_config(config)
+        )
+        eos = generation.eos_token_id
+    except (KeyError, ValueError, OSError):
+        if student:
+            raise
+        cfg_file = path / "config.json" if (path / "config.json").exists() else path.parent / "config.json"
+        raw_cfg = json.loads(cfg_file.read_text())
+        found_type = raw_cfg.get("model_type")
+        vocab_size = (raw_cfg.get("text_config") or raw_cfg).get("vocab_size")
+        gen_file = path / "generation_config.json" if (path / "generation_config.json").exists() else path.parent / "generation_config.json"
+        eos = json.loads(gen_file.read_text()).get("eos_token_id") if gen_file.exists() else None
+    if found_type != model_type:
+        raise ValueError(f"Expected {model_type} at {path}, got {found_type}")
+    tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True, trust_remote_code=False)
     eos_ids = {tokenizer.get_added_vocab().get("<|im_end|>"), tokenizer.eos_token_id}
     eos_ids.update(eos if isinstance(eos, list) else [eos])
     eos_ids.discard(None)
-    return TokenizerPolicy(tokenizer=tokenizer, vocab_size=config.get_text_config().vocab_size, eos_ids=eos_ids)
+    return TokenizerPolicy(tokenizer=tokenizer, vocab_size=int(vocab_size), eos_ids=eos_ids)
 
 
 def _read_trace(path):
@@ -255,8 +268,30 @@ def _verify_adapter(adapter):
 
 
 def _score(args, evidence, options, source, adapter, episodes, counts):
+    remote_model = getattr(args, "remote_model", None)
+    if remote_model is not None:
+        from mopd.strata_backend import RemoteOpenAILogprobScorer
+
+        with RemoteOpenAILogprobScorer(remote_model, models_json=getattr(args, "models_json", "~/.pi/agent/models.json")) as scorer:
+            for row in episodes:
+                for action in _accepted(row):
+                    logps = scorer.score_action(action["teacher_prompt_ids"], action["teacher_target_ids"])
+                    validate_logps(logps, len(action["teacher_target_ids"]))
+                    action["teacher_logps"] = logps
+                evidence.append(SCORES, row)
+        _verify_adapter(adapter)
+        return {"scores": _artifact(evidence, SCORES), "fit": counts, "scoring_backend": "remote_openai_echo"}
+    remote_model = getattr(args, "remote_model", None)
     strata_config = getattr(args, "strata_config", None)
-    if strata_config is not None:
+    if remote_model is not None:
+        teacher_path = args.teacher_snapshot.resolve(strict=True)
+        teacher = {
+            "id": str(teacher_path),
+            "revision": getattr(args, "teacher_revision", None) or "remote_openai",
+            "local_files_only": True,
+            "remote_model": remote_model,
+        }
+    elif strata_config is not None:
         from mopd.strata_backend import StrataLogprobScorer
 
         with StrataLogprobScorer(strata_config, short_read=getattr(args, "strata_short_read", 1024)) as scorer:
@@ -422,6 +457,10 @@ def _parser():
     for phase in (score, train):
         phase.add_argument("--strata-config", type=Path, default=None,
                            help="optional Strata config JSON to score teacher logprobs via STRATA_LOGPOS")
+        phase.add_argument("--remote-model", default=None,
+                           help="optional remote OpenAI /completions echo model ID from --models-json")
+        phase.add_argument("--models-json", type=Path, default=Path("~/.pi/agent/models.json"),
+                           help="path to models.json containing remote provider credentials (never written to manifests)")
         phase.add_argument("--teacher-model-type", default="qwen3_5",
                            help="expected HuggingFace model_type for --teacher-snapshot (default: qwen3_5)")
         phase.add_argument("--teacher-revision", default=None,
