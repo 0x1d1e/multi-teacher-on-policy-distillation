@@ -409,8 +409,17 @@ def _train(args, evidence, options, source, adapter, tokenizer, episodes, counts
 
 def _run(args, evidence):
     student = _snapshot(args.student_snapshot, STUDENT_REVISION)
+    remote_model = getattr(args, "remote_model", None)
     strata_config = getattr(args, "strata_config", None)
-    if strata_config is not None:
+    if remote_model is not None:
+        teacher_path = args.teacher_snapshot.resolve(strict=True)
+        teacher = {
+            "id": str(teacher_path),
+            "revision": getattr(args, "teacher_revision", None) or "remote_openai",
+            "local_files_only": True,
+            "remote_model": remote_model,
+        }
+    elif strata_config is not None:
         cfg_path = strata_config.resolve(strict=True)
         teacher_path = args.teacher_snapshot.resolve(strict=True)
         teacher = {
