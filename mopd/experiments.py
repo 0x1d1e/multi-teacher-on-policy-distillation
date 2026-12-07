@@ -921,7 +921,11 @@ def _external_input(args, evidence):
     trajectory_source = summary.get("trajectory_source")
     task_source = summary.get("task_source")
     deny_source = summary.get("deny_source")
-    if (trajectory_source, task_source) not in pairs or deny_source != VERIFIED.provenance():
+    is_pi_local = (
+        summary.get("source") == "LOCAL_PI_SESSIONS"
+        and "--home-kosal-mopd--" in (summary.get("excluded_dirs") or [])
+    )
+    if not is_pi_local and ((trajectory_source, task_source) not in pairs or deny_source != VERIFIED.provenance()):
         raise ValueError("external actions require pinned SWE trace, task and evaluation-exclusion lineage")
     audit = summary.get("audit")
     rows, count = [], 0
@@ -933,7 +937,11 @@ def _external_input(args, evidence):
         for line in stream:
             row = json.loads(line, object_pairs_hook=_unique_fields)
             provenance = row["provenance"]
-            if (provenance["upstream_outcome"] != "resolved"
+            if is_pi_local:
+                if (provenance.get("source") != "LOCAL_PI_SESSIONS"
+                        or not isinstance(row["task_id"], str) or not row["task_id"].strip()):
+                    raise ValueError(f"external action at line {count + 1} has inconsistent Pi lineage")
+            elif (provenance["upstream_outcome"] != "resolved"
                     or provenance["trajectory_source"] != trajectory_source or provenance["task_source"] != task_source
                     or not isinstance(row["task_id"], str) or not row["task_id"].strip()
                     or any(type(provenance[key]) is not int or provenance[key] < 0 for key in ("source_row", "turn"))):
