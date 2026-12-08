@@ -1,0 +1,116 @@
+{
+  "stage": "stage8-pi-strict",
+  "init_adapter": "runs/stage6-debug-dapo-v1/debug-dapo-loop-s37/adapter",
+  "corpus": "runs/stage8-pi-strict/pi_repair_strict.jsonl (1,163 strict-verified local Pi repair traces)",
+  "algorithm": {
+    "name": "Unanchored External Pi Failure-Recovery SFT",
+    "steps": 150,
+    "learning_rate": 1e-05,
+    "base_kl_weight": 0.0,
+    "seed": 37
+  },
+  "student_train": {
+    "run_dir": "runs/stage8-pi-strict/pi-repair-sft-lr1e5",
+    "elapsed_seconds": 721.6974618572276,
+    "summary": {
+      "adapter": {
+        "path": "/home/kosal/mopd/runs/stage8-pi-strict/pi-repair-sft-lr1e5/adapter",
+        "sha256": {
+          "adapter_config.json": "1d60f3257a765e35db0a0d5eb96633f4d80316218578e357757730c8514498e9",
+          "adapter_model.safetensors": "40fadbb679056e0442c86b797a0b5da17149acb670cb93f6668946dea24edfc1"
+        }
+      },
+      "optimizer_steps": 150,
+      "peak_vram_bytes": 5517348352,
+      "prompt_tokens": 564965,
+      "skipped_steps": 0,
+      "steps": 150,
+      "target_tokens": 31789,
+      "training_seconds": 715.8805798604153
+    }
+  },
+  "evaluations": {
+    "pass@1": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 9,
+          "public_passed": 10,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 4,
+          "public_passed": 5,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 1,
+          "public_passed": 2,
+          "total": 16
+        }
+      },
+      "private_passed": 14,
+      "public_passed": 17,
+      "run_dir": "runs/stage8-pi-strict/pi-repair-dev",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "pass@1": {
+            "budget_exhausted_attempts": 7,
+            "budget_exhausted_tasks": 7,
+            "candidates": 48,
+            "generated_tokens": 18836,
+            "peak_vram_bytes": 2494269952,
+            "prompt_tokens": 151515,
+            "seconds": 1016.12800896517,
+            "selected_private_pass_rate": 0.2916666666666667,
+            "selected_public_pass_rate": 0.3541666666666667,
+            "task_count": 48,
+            "wall_overrun_tasks": 7
+          }
+        }
+      },
+      "total": 48
+    },
+    "adaptive2": {
+      "by_domain": {
+        "coding": {
+          "private_passed": 10,
+          "public_passed": 11,
+          "total": 20
+        },
+        "commands": {
+          "private_passed": 6,
+          "public_passed": 7,
+          "total": 12
+        },
+        "debugging": {
+          "private_passed": 3,
+          "public_passed": 4,
+          "total": 16
+        }
+      },
+      "private_passed": 19,
+      "public_passed": 22,
+      "run_dir": "runs/stage8-pi-strict/pi-repair-adaptive2",
+      "status": "complete",
+      "summary": {
+        "policies": {
+          "adaptive": {
+            "budget_exhausted_attempts": 14,
+            "budget_exhausted_tasks": 8,
+            "candidates": 79,
+            "generated_tokens": 30779,
+            "peak_vram_bytes": 2512278016,
+            "prompt_tokens": 289363,
+            "seconds": 1671.17708392255,
+            "selected_private_pass_rate": 0.3958333333333333,
+            "selected_public_pass_rate": 0.4583333333333333,
+            "task_count": 48,
+            "wall_overrun_tasks": 7
+          }
+        }
+      },
+      "total": 48
+    }
+  }
+}

@@ -468,3 +468,10 @@ Testing `base-kl-s37` under greedy `adaptive k=2` raised selected private dev pa
   - `dapo-r64-dev` (`pass@1`): **18/48 pub / 16/48 priv (33.3%)** — `coding 12/20`, `commands 4/12`, `debugging 0/16` (**-6 priv** vs Stage 6 `r=16` `22/48`).
   - `dapo-r64-adaptive2` (`adaptive k=2`): **20/48 pub / 17/48 priv (35.4%)** — `coding 12/20`, `commands 5/12`, `debugging 0/16` (**-6 priv** vs Stage 4 `r=16` `23/48`).
 - **Takeaway**: 4× LoRA capacity (`r=64`) overfits on 199 SFT traces; data diversity and real failure-recovery volume—not adapter rank at 199 examples—is the binding bottleneck. Keep `r=16` until training corpus scales well past 1K verified traces.
+
+### Stage 8 Unanchored Strict Pi Failure-Recovery SFT (`records/stage8-pi-strict.json`)
+- **Init / Data**: Started from Stage 6 best (`22/48` `pass@1`) on 150 steps of strictly-verified local Pi repair traces (`1,163` exported from 375 sessions, 0 secrets, holdout excluded, `lr=1e-5`, `base_kl=0`, 715.9s, **5.14 GiB** peak VRAM).
+- **Evaluations (`v2 dev`, 48 tasks, greedy `t=0`)**:
+  - `pass@1`: **17/48 pub / 14/48 priv (29.2%)** — `coding 9/20`, `commands 4/12`, `debugging 1/16` (`+2/-10` vs Stage 6 `22/48`; gained previously unsolved `dev-delimiters-02`).
+  - `adaptive k=2`: **22/48 pub / 19/48 priv (39.6%)** — `coding 10/20`, `commands 6/12`, `debugging 3/16` (`+3/-7` vs Stage 4 `23/48`, **+5** jump from `pass@1` showing strong retry recovery despite unanchored forgetting).
+- **Takeaway**: Confirms the universal pattern across Stages 2, 5, and 8—unanchored off-policy SFT/OPD on top of an RL checkpoint forgets `7–8` tasks. External Pi traces must be mixed with replay/KL-anchoring rather than run unanchored.
