@@ -7,7 +7,7 @@ This repository is the public record of the MOPD project: package source, traini
 ## Included
 
 - `mopd/`, `scripts/`, `tests/`, `pyproject.toml`, `uv.lock`
-- `docs/` (`CONCEPTS.md`, `ARCHITECTURE.md`, `assets/{banner,results_chart,pipeline}.svg`)
+- `docs/` (`CONCEPTS.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `assets/{banner,results_chart,pipeline}.svg`)
 - `records/*.json`, `protocol.md`, `pilot-results.md`, `pmopd-results.md`
 - `lfm3_mopd_with_trl.ipynb`
 

@@ -3,11 +3,11 @@
 <img src="docs/assets/banner.svg" alt="MOPD: Multi-Teacher On-Policy Distillation" width="100%" />
 
 <p>
-  <a href="#results"><img src="https://img.shields.io/badge/v2%20dev%20pass@1-22%2F48%20(45.8%25)-14b8a6?style=flat-square" alt="v2 dev pass@1"></a>
-  <a href="#results"><img src="https://img.shields.io/badge/v2%20dev%20adaptive%20k%3D2-23%2F48%20(47.9%25)-f59e0b?style=flat-square" alt="v2 dev adaptive k=2"></a>
-  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/hardware-1x%20RTX%205070%20Ti%2016GB-334155?style=flat-square" alt="Hardware"></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/pytest-415%20tests-16a34a?style=flat-square" alt="Tests"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.12%20%C2%B7%20uv-2563eb?style=flat-square" alt="Python"></a>
+  <a href="#results"><img src="https://img.shields.io/static/v1?label=v2%20dev%20pass%401&message=22%2F48%20(45.8%25)&color=14b8a6&style=flat-square" alt="v2 dev pass@1"></a>
+  <a href="#results"><img src="https://img.shields.io/static/v1?label=v2%20dev%20adaptive%20k%3D2&message=23%2F48%20(47.9%25)&color=f59e0b&style=flat-square" alt="v2 dev adaptive k=2"></a>
+  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/static/v1?label=hardware&message=1x%20RTX%205070%20Ti%2016GB&color=334155&style=flat-square" alt="Hardware"></a>
+  <a href="tests/"><img src="https://img.shields.io/static/v1?label=pytest&message=415%20tests&color=16a34a&style=flat-square" alt="Tests"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/static/v1?label=python&message=3.12%20%C2%B7%20uv&color=2563eb&style=flat-square" alt="Python"></a>
 </p>
 
 <p>
@@ -16,6 +16,7 @@
   <a href="#quickstart">Quickstart</a> ·
   <a href="docs/CONCEPTS.md">Concepts</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="protocol.md">Protocol</a>
 </p>
 
@@ -49,6 +50,10 @@ All student checkpoints use pinned `LiquidAI/LFM3-1.7B` (`4-bit` CUDA, `seed=37`
 | Stage 5b · Anchored CAST (`2e-6`, `kl=0.1`) | `pass@1` (8t/45s) | 21/48 | 19/48 (39.6%) | 11 | 6 | 2 | [stage5b-cast-strata-lr2e6-kl01](records/stage5b-cast-strata-lr2e6-kl01.json) |
 | **Stage 6 · Debug DAPO + Loop Penalty (`0.25`)** | **`pass@1` (8t/45s)** | **24/48** | **22/48 (45.8%)** | **12** | **7** | **3** | [stage6-debug-dapo-v1](records/stage6-debug-dapo-v1.json) |
 | Stage 6 · Debug DAPO + Loop Penalty (`0.25`) | `adaptive k=2` (16t/90s) | 25/48 | 22/48 (45.8%) | 12 | 7 | 3 | [stage6-debug-dapo-v1](records/stage6-debug-dapo-v1.json) |
+| Stage 7a · Pass-Only Uniform (`5e-6`, `kl=0.1`) | `pass@1` (8t/45s) | 22/48 | 21/48 (43.8%) | 13 | 6 | 2 | [stage7a-passonly-cast](records/stage7a-passonly-cast.json) |
+| Stage 7a · Pass-Only CAST (`5e-6`, `kl=0.1`) | `pass@1` (8t/45s) | 21/48 | 19/48 (39.6%) | 12 | 5 | 2 | [stage7a-passonly-cast](records/stage7a-passonly-cast.json) |
+| Stage 7b · LoRA `r=64` SFT → DAPO | `pass@1` (8t/45s) | 18/48 | 16/48 (33.3%) | 12 | 4 | 0 | [stage7b-lora-r64](records/stage7b-lora-r64.json) |
+| Stage 8 · Unanchored Pi Repair SFT (`150 steps`) | `adaptive k=2` (16t/90s) | 22/48 | 19/48 (39.6%) | 10 | 6 | 3 | [stage8-pi-strict](records/stage8-pi-strict.json) |
 
 ### HumanEval+ Comparator Ladder (164 Prompts · Offline EvalPlus 0.3.1)
 
