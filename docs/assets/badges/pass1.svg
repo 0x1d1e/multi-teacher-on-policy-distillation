@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="209" height="20" role="img" aria-label="v2 dev pass@1: 22/48 (45.8%)">
+  <rect width="103" height="20" fill="#555"/>
+  <rect x="103" width="106" height="20" fill="#14b8a6"/>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">
+    <text x="51.5" y="14">v2 dev pass@1</text>
+    <text x="156.0" y="14" font-weight="600">22/48 (45.8%)</text>
+  </g>
+</svg>

@@ -3,11 +3,11 @@
 <img src="docs/assets/banner.svg" alt="MOPD: Multi-Teacher On-Policy Distillation" width="100%" />
 
 <p>
-  <a href="#results"><img src="https://img.shields.io/static/v1?label=v2%20dev%20pass%401&message=22%2F48%20(45.8%25)&color=14b8a6&style=flat-square" alt="v2 dev pass@1"></a>
-  <a href="#results"><img src="https://img.shields.io/static/v1?label=v2%20dev%20adaptive%20k%3D2&message=23%2F48%20(47.9%25)&color=f59e0b&style=flat-square" alt="v2 dev adaptive k=2"></a>
-  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/static/v1?label=hardware&message=1x%20RTX%205070%20Ti%2016GB&color=334155&style=flat-square" alt="Hardware"></a>
-  <a href="tests/"><img src="https://img.shields.io/static/v1?label=pytest&message=415%20tests&color=16a34a&style=flat-square" alt="Tests"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/static/v1?label=python&message=3.12%20%C2%B7%20uv&color=2563eb&style=flat-square" alt="Python"></a>
+  <a href="#results"><img src="docs/assets/badges/pass1.svg" alt="v2 dev pass@1: 22/48 (45.8%)"></a>
+  <a href="#results"><img src="docs/assets/badges/adaptive2.svg" alt="v2 dev adaptive k=2: 23/48 (47.9%)"></a>
+  <a href="docs/ARCHITECTURE.md"><img src="docs/assets/badges/hardware.svg" alt="hardware: 1x RTX 5070 Ti 16GB"></a>
+  <a href="tests/"><img src="docs/assets/badges/pytest.svg" alt="pytest: 415 tests"></a>
+  <a href="pyproject.toml"><img src="docs/assets/badges/python.svg" alt="python: 3.12 · uv"></a>
 </p>
 
 <p>

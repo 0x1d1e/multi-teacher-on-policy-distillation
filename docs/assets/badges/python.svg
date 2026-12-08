@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="136" height="20" role="img" aria-label="python: 3.12 · uv">
+  <rect width="57" height="20" fill="#555"/>
+  <rect x="57" width="79" height="20" fill="#2563eb"/>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">
+    <text x="28.5" y="14">python</text>
+    <text x="96.5" y="14" font-weight="600">3.12 · uv</text>
+  </g>
+</svg>
