@@ -12,7 +12,7 @@ dependencies = [
     "datasets==5.1.0",
     "lm-format-enforcer==0.11.3",
     "peft==0.21.2",
-    "torch==2.11.0",
+    "torch==2.13.0",
     "transformers==5.24.1",
     "trl==1.19.0",
 ]
